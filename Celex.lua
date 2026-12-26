@@ -494,6 +494,439 @@ do
         getgenv().Celex = Settings
     end
 end
+-- CELEX MOBILE UI BEGIN
+-- The settings table is the schema: every existing leaf gets an editor.
+local function CreateCelexUI(config)
+    local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
+    local previous = playerGui:FindFirstChild("Celex")
+    if previous then previous:Destroy() end
+    local ui = {connections = {}, editors = {}, sections = {}, alive = true}
+    local colors = {
+        background = Color3.fromRGB(9, 10, 12), panel = Color3.fromRGB(13, 14, 17),
+        field = Color3.fromRGB(23, 25, 30), line = Color3.fromRGB(37, 40, 47),
+        text = Color3.fromRGB(218, 223, 232), muted = Color3.fromRGB(139, 148, 164),
+        accent = Color3.fromRGB(39, 153, 235), error = Color3.fromRGB(245, 110, 110),
+    }
+    local function make(class, parent, props)
+        local object = Instance.new(class)
+        for key, value in pairs(props or {}) do object[key] = value end
+        object.Parent = parent
+        return object
+    end
+    local editorConnections, navConnections = {}, {}
+    local currentConnections = ui.connections
+    local function disconnectAll(connections)
+        for _, connection in ipairs(connections) do connection:Disconnect() end
+        table.clear(connections)
+    end
+    local function connect(signal, callback)
+        local connection = signal:Connect(callback)
+        table.insert(currentConnections, connection)
+        return connection
+    end
+    local function text(class, parent, value, props)
+        local object = make(class, parent, {
+            Text = value, Font = Enum.Font.Code, TextSize = 14,
+            TextColor3 = colors.text, BackgroundTransparency = 1,
+            BorderSizePixel = 0, TextXAlignment = Enum.TextXAlignment.Left,
+        })
+        for key, property in pairs(props or {}) do object[key] = property end
+        return object
+    end
+    local function outline(object)
+        make("UIStroke", object, {Color = colors.line, Thickness = 1})
+    end
+    local function list(parent, padding)
+        return make("UIListLayout", parent, {Padding = UDim.new(0, padding or 6),
+            SortOrder = Enum.SortOrder.LayoutOrder})
+    end
+    local function scroll(parent, name)
+        return make("ScrollingFrame", parent, {Name = name, BackgroundTransparency = 1,
+            BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = colors.accent,
+            CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            ScrollingDirection = Enum.ScrollingDirection.Y, Active = true})
+    end
+    local gui = make("ScreenGui", playerGui, {Name = "Celex", ResetOnSpawn = false,
+        IgnoreGuiInset = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 90})
+    ui.gui = gui
+    local root = make("Frame", gui, {Name = "SafeArea", Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1})
+    local window = make("Frame", root, {Name = "Window", AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = colors.background,
+        BorderSizePixel = 0, ClipsDescendants = true, Visible = false, Active = true})
+    outline(window)
+    local launcher = text("TextButton", root, "Celex", {Name = "OpenCelex",
+        Position = UDim2.fromOffset(14, 90), Size = UDim2.fromOffset(76, 44),
+        BackgroundTransparency = 0, BackgroundColor3 = colors.panel,
+        TextColor3 = colors.accent, TextXAlignment = Enum.TextXAlignment.Center,
+        TextSize = 17, AutoButtonColor = false, ZIndex = 10})
+    outline(launcher)
+    local header = make("Frame", window, {Name = "Header", Size = UDim2.new(1, 0, 0, 45),
+        BackgroundTransparency = 1})
+    text("TextLabel", header, "Celex", {Position = UDim2.fromOffset(12, 0),
+        Size = UDim2.fromOffset(65, 44), TextSize = 18, TextColor3 = colors.accent})
+    make("Frame", header, {Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 1),
+        BackgroundColor3 = colors.accent, BorderSizePixel = 0})
+    local close = text("TextButton", header, "X", {Name = "Close", AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.fromScale(1, 0), Size = UDim2.fromOffset(44, 44),
+        TextXAlignment = Enum.TextXAlignment.Center, TextColor3 = colors.muted})
+    local nav = scroll(window, "Sections")
+    list(nav, 4)
+    local content = scroll(window, "Settings")
+    local left = make("Frame", content, {Name = "MainGroup", BackgroundTransparency = 1,
+        AutomaticSize = Enum.AutomaticSize.Y})
+    local right = make("Frame", content, {Name = "Modifiers", BackgroundTransparency = 1,
+        AutomaticSize = Enum.AutomaticSize.Y})
+    list(left, 10)
+    list(right, 10)
+    local footer = text("TextLabel", window, "Celex  /  mobile", {
+        Position = UDim2.new(0, 12, 1, -25), Size = UDim2.new(1, -24, 0, 24),
+        TextSize = 11, TextColor3 = colors.muted, TextTruncate = Enum.TextTruncate.AtEnd})
+    local activeTab, activeSection, portrait = "Visuals", "ESP", false
+    local tabButtons, navButtons = {}, {}
+    local groups = {
+        Aimbot = {"Silent", "Assist", "Universal", "Checks"},
+        Visuals = {"ESP", "FOV_Settings"},
+        Misc = {"Misc", "Macro", "Sorting", "FakeSpike", "Safety", "Preload"},
+    }
+    local names = {FOV_Settings = "FOV", FakeSpike = "Fake Spike"}
+    local choices = {
+        ["Silent/Type"] = {"Safe", "Blatant"}, ["Silent/Mode"] = {"FOV", "Target"},
+        ["Silent/HitPartType"] = {"Nearest Part", "Nearest Point"},
+        ["Macro/Type"] = {"First", "Third"},
+        ["Assist/EasingStyle"] = {"Linear", "Sine", "Back", "Quad", "Quart", "Quint",
+            "Bounce", "Elastic", "Exponential", "Circular", "Cubic"},
+    }
+    local function keys(source)
+        local result = {}
+        for key in pairs(source) do table.insert(result, key) end
+        table.sort(result, function(a, b)
+            if a == "Enabled" then return b ~= "Enabled" end
+            if b == "Enabled" then return false end
+            return tostring(a) < tostring(b)
+        end)
+        return result
+    end
+    local function commit(source, key, value)
+        source[key] = value
+        -- These properties are cached once by the original drawing setup.
+        if SilentAimCircle then SilentAimCircle.Filled = config.FOV_Settings.Silent.Filled end
+        if AimAssistCircle then AimAssistCircle.Filled = config.FOV_Settings.Assist.Filled end
+        if TargetDot then TargetDot.Color = config.Silent.Visualizer_DOT.Color end
+        if TargetLine then
+            TargetLine.Color = config.Silent.Visualizer_Tracer.Color
+            TargetLine.Thickness = config.Silent.Visualizer_Tracer.Thickness
+        end
+    end
+    local function editor(parent, source, key, path, captionOverride)
+        local value, kind = source[key], typeof(source[key])
+        local fullPath = path .. "/" .. key
+        local row = make("Frame", parent, {Name = key, Size = UDim2.new(1, 0, 0, 48),
+            BackgroundTransparency = 1})
+        local caption = captionOverride or key
+        if path == "Preload" or fullPath == "Misc/FPS Boost" or fullPath == "Safety/Leave On Staff Join" then
+            caption = caption .. " [startup]"
+        end
+        local label = text("TextLabel", row, caption, {Size = UDim2.new(0.56, -8, 1, 0),
+            TextWrapped = true, TextSize = 13})
+        local control
+        if kind == "boolean" then
+            control = text("TextButton", row, "", {Name = "Toggle", Size = UDim2.new(0.44, 0, 1, 0),
+                Position = UDim2.fromScale(0.56, 0), TextXAlignment = Enum.TextXAlignment.Right})
+            local function refresh()
+                control.Text = source[key] and "[ ON ]" or "[ OFF ]"
+                control.TextColor3 = source[key] and colors.accent or colors.muted
+            end
+            connect(control.Activated, function() commit(source, key, not source[key]); refresh() end)
+            ui.editors[fullPath] = {refresh = refresh, control = control, row = row}
+            refresh()
+            return
+        end
+        control = text("TextBox", row, "", {Name = "Value", Size = UDim2.new(0.44, 0, 0, 40),
+            Position = UDim2.new(0.56, 0, 0.5, -20), BackgroundTransparency = 0,
+            BackgroundColor3 = colors.field, ClearTextOnFocus = false,
+            TextXAlignment = Enum.TextXAlignment.Center, TextSize = 12})
+        if choices[fullPath] then
+            control:Destroy()
+            control = text("TextButton", row, "", {Name = "Choice", Size = UDim2.new(0.44, 0, 0, 44),
+                Position = UDim2.new(0.56, 0, 0.5, -22), BackgroundTransparency = 0,
+                BackgroundColor3 = colors.field, TextXAlignment = Enum.TextXAlignment.Center,
+                TextWrapped = true, TextSize = 12})
+        end
+        local function refresh()
+            if control:IsA("TextBox") and control:IsFocused() then return end
+            local current = source[key]
+            control.TextColor3 = colors.text
+            if kind == "Color3" then
+                control.Text = string.format("#%02X%02X%02X", math.floor(current.R * 255 + 0.5),
+                    math.floor(current.G * 255 + 0.5), math.floor(current.B * 255 + 0.5))
+                label.TextColor3 = current
+            else control.Text = tostring(current) end
+        end
+        if choices[fullPath] then
+            connect(control.Activated, function()
+                local options = choices[fullPath]
+                local index = table.find(options, source[key]) or 0
+                commit(source, key, options[index % #options + 1]); refresh()
+            end)
+        else
+            connect(control.FocusLost, function()
+                local input = control.Text:match("^%s*(.-)%s*$")
+                local parsed, valid = input, true
+                if kind == "number" then
+                    parsed = tonumber(input)
+                    valid = parsed ~= nil and parsed == parsed and math.abs(parsed) < math.huge
+                    if valid and not (path == "Universal/Cursor Offset") then valid = parsed >= 0 end
+                    if valid and key:lower():find("chance") then valid = parsed <= 100 end
+                    if valid and path == "Universal/Memory Spoofer" then
+                        valid = parsed % 1 == 0 and (key == "MinimumRange" and parsed <= source.MaxRange
+                            or key == "MaxRange" and parsed >= source.MinimumRange)
+                    end
+                elseif kind == "Color3" then
+                    local hex = input:gsub("^#", "")
+                    valid = #hex == 6 and hex:match("^%x+$") ~= nil
+                    if valid then parsed = Color3.fromRGB(tonumber(hex:sub(1, 2), 16),
+                        tonumber(hex:sub(3, 4), 16), tonumber(hex:sub(5, 6), 16)) end
+                elseif key == "Keybind" or key == "BothKey" or key:match("^Key_%d$") then
+                    valid = false
+                    for _, code in ipairs(Enum.KeyCode:GetEnumItems()) do
+                        if code.Name:lower() == input:lower() and code.Name ~= "Unknown" then
+                            parsed, valid = code.Name, true; break
+                        end
+                    end
+                end
+                if valid then commit(source, key, parsed) end
+                refresh()
+                if not valid then
+                    control.TextColor3 = colors.error
+                    footer.Text = "Invalid value: " .. key .. " (previous value kept)"
+                else footer.Text = "Celex  /  " .. fullPath end
+            end)
+        end
+        ui.editors[fullPath] = {refresh = refresh, control = control, row = row}
+        refresh()
+    end
+    local sectionFrames, sectionSide = {}, {}
+    local function section(path, title, side)
+        local frame = make("Frame", left, {Name = path, BackgroundColor3 = colors.panel,
+            BorderSizePixel = 0, AutomaticSize = Enum.AutomaticSize.Y, Size = UDim2.new(1, -2, 0, 0)})
+        outline(frame)
+        make("UIPadding", frame, {PaddingTop = UDim.new(0, 9), PaddingBottom = UDim.new(0, 9),
+            PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10)})
+        list(frame, 2)
+        text("TextLabel", frame, title, {Size = UDim2.new(1, 0, 0, 28),
+            TextColor3 = colors.muted, TextSize = 13, TextWrapped = true})
+        table.insert(sectionFrames, frame)
+        sectionSide[frame] = side
+        return frame
+    end
+    local function build(source, path, title, skipBooleans, side)
+        local frame
+        local nested = {}
+        for _, key in ipairs(keys(source)) do
+            if typeof(source[key]) == "table" and key ~= "HitParts" then
+                table.insert(nested, key)
+            elseif skipBooleans and typeof(source[key]) == "boolean" then
+                -- ESP switches live together in the Main group, as in the reference.
+            elseif key == "HitParts" then
+                if not frame then frame = section(path, title, side) end
+                local row = make("Frame", frame, {Name = key, BackgroundTransparency = 1,
+                    Size = UDim2.new(1, 0, 0, 82)})
+                text("TextLabel", row, "HitParts", {Size = UDim2.new(1, 0, 0, 30)})
+                local parts = {"Head", "Torso", "Arms", "Legs"}
+                local buttons = {}
+                local function refresh()
+                    for part, button in pairs(buttons) do
+                        button.TextColor3 = table.find(source[key], part) and colors.accent or colors.muted
+                    end
+                end
+                for index, part in ipairs(parts) do
+                    local button = text("TextButton", row, part, {Position = UDim2.new((index - 1) / 4, 0, 0, 32),
+                        Size = UDim2.new(0.25, -3, 0, 44), BackgroundTransparency = 0,
+                        BackgroundColor3 = colors.field, TextXAlignment = Enum.TextXAlignment.Center,
+                        TextSize = 12})
+                    buttons[part] = button
+                    connect(button.Activated, function()
+                        local selected = table.clone(source[key])
+                        local found = table.find(selected, part)
+                        if found and #selected > 1 then table.remove(selected, found)
+                        elseif not found then table.insert(selected, part) end
+                        commit(source, key, selected); refresh()
+                    end)
+                end
+                ui.editors[path .. "/" .. key] = {refresh = refresh, control = row, row = row}
+                refresh()
+            else
+                if not frame then frame = section(path, title, side) end
+                editor(frame, source, key, path)
+            end
+        end
+        for _, key in ipairs(nested) do
+            build(source[key], path .. "/" .. key, title .. " / " .. key, skipBooleans, side)
+        end
+    end
+    local function buildESP()
+        local main = section("ESP/Switches", "Main group", "left")
+        editor(main, config.ESP.Main, "Enabled", "ESP/Main", "Players ESP")
+        local labels = {HealthBar = "Health Bar", ArmorBar = "Armour Bar (Da Hood)",
+            Tool = "Weapon", Distance = "Distance", Flags = "Flags", Name = "Name", Box = "Box"}
+        for _, key in ipairs(keys(config.ESP.Main)) do
+            local source = config.ESP.Main[key]
+            if typeof(source) == "table" then
+                for _, option in ipairs(keys(source)) do
+                    if typeof(source[option]) == "boolean" then
+                        local caption = labels[key] or key
+                        if option == "Number" then caption = key == "HealthBar" and "Health Value" or "Armour Value"
+                        elseif option ~= "Enabled" then caption = caption .. " / " .. option end
+                        editor(main, source, option, "ESP/Main/" .. key, caption)
+                    end
+                end
+            end
+        end
+        build(config.ESP.Main, "ESP/Main", "Modifiers", true, "right")
+        build(config.ESP.Settings, "ESP/Settings", "General", false, "right")
+    end
+    local function arrangeSections()
+        for index, frame in ipairs(sectionFrames) do
+            local onLeft = sectionSide[frame] == "left" or (not sectionSide[frame] and index % 2 == 1)
+            frame.Parent = (portrait or onLeft) and left or right
+            frame.LayoutOrder = index
+        end
+    end
+    local function showSection(name)
+        activeSection = name
+        disconnectAll(editorConnections)
+        for _, frame in ipairs(sectionFrames) do frame:Destroy() end
+        sectionFrames, sectionSide, ui.editors = {}, {}, {}
+        currentConnections = editorConnections
+        if name == "ESP" then buildESP()
+        else build(config[name], name, names[name] or name) end
+        currentConnections = ui.connections
+        arrangeSections()
+        content.CanvasPosition = Vector2.zero
+        for key, button in pairs(navButtons) do
+            button.TextColor3 = key == name and colors.accent or colors.muted
+            button.BackgroundTransparency = key == name and 0 or 1
+        end
+    end
+    local function showTab(name)
+        activeTab = name
+        disconnectAll(navConnections)
+        for _, button in pairs(navButtons) do button:Destroy() end
+        navButtons = {}
+        currentConnections = navConnections
+        for index, group in ipairs(groups[name]) do
+            local button = text("TextButton", nav, names[group] or group, {
+                Name = group, Size = UDim2.new(1, -4, 0, 44), LayoutOrder = index,
+                BackgroundColor3 = colors.field, TextSize = 13,
+                TextXAlignment = Enum.TextXAlignment.Center})
+            navButtons[group] = button
+            connect(button.Activated, function() showSection(group) end)
+        end
+        currentConnections = ui.connections
+        for key, button in pairs(tabButtons) do
+            button.TextColor3 = key == name and colors.accent or colors.muted
+            button.BackgroundTransparency = key == name and 0 or 1
+        end
+        nav.CanvasPosition = Vector2.zero
+        showSection(groups[name][1])
+    end
+    for index, name in ipairs({"Aimbot", "Visuals", "Misc"}) do
+        local button = text("TextButton", header, name, {Name = name,
+            Position = UDim2.fromOffset(79 + (index - 1) * 78, 0),
+            Size = UDim2.fromOffset(78, 44), BackgroundColor3 = colors.field,
+            TextXAlignment = Enum.TextXAlignment.Center, TextSize = 13})
+        tabButtons[name] = button
+        connect(button.Activated, function() showTab(name) end)
+    end
+    local function layout()
+        local width, height = root.AbsoluteSize.X, root.AbsoluteSize.Y
+        if width <= 0 or height <= 0 then return end
+        local w, h = math.min(820, width - 16), math.min(560, height - 16)
+        window.Size = UDim2.fromOffset(w, h)
+        portrait = w < 600
+        local navWidth = portrait and 87 or 124
+        nav.Position = UDim2.fromOffset(8, 54)
+        nav.Size = UDim2.new(0, navWidth, 1, -88)
+        content.Position = UDim2.fromOffset(navWidth + 18, 54)
+        content.Size = UDim2.new(1, -navWidth - 28, 1, -88)
+        left.Position = UDim2.fromOffset(1, 1)
+        left.Size = UDim2.new(portrait and 1 or 0.5, portrait and -4 or -7, 0, 0)
+        right.Position = UDim2.new(0.5, 5, 0, 1)
+        right.Size = UDim2.new(0.5, -9, 0, 0)
+        right.Visible = not portrait
+        for index, name in ipairs({"Aimbot", "Visuals", "Misc"}) do
+            local tabWidth = math.min(92, (w - 122) / 3)
+            tabButtons[name].Position = UDim2.fromOffset(78 + (index - 1) * tabWidth, 0)
+            tabButtons[name].Size = UDim2.fromOffset(tabWidth, 44)
+        end
+        launcher.Position = UDim2.fromOffset(math.clamp(launcher.Position.X.Offset, 0, math.max(0, width - 76)),
+            math.clamp(launcher.Position.Y.Offset, 0, math.max(0, height - 44)))
+        arrangeSections()
+    end
+    local function toggle() window.Visible = not window.Visible end
+    local dragInput, dragStart, dragOrigin, dragged, suppressClick
+    connect(launcher.InputBegan, function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            if dragInput then return end
+            dragInput, dragStart, dragOrigin, dragged = input, input.Position, launcher.Position, false
+        end
+    end)
+    connect(UserInputService.InputChanged, function(input)
+        if not dragInput then return end
+        if input ~= dragInput and not (dragInput.UserInputType == Enum.UserInputType.MouseButton1
+            and input.UserInputType == Enum.UserInputType.MouseMovement) then return end
+        local delta = input.Position - dragStart
+        if delta.Magnitude > 8 then dragged = true end
+        if dragged then
+            launcher.Position = UDim2.fromOffset(
+                math.clamp(dragOrigin.X.Offset + delta.X, 0, math.max(0, root.AbsoluteSize.X - 76)),
+                math.clamp(dragOrigin.Y.Offset + delta.Y, 0, math.max(0, root.AbsoluteSize.Y - 44)))
+        end
+    end)
+    connect(UserInputService.InputEnded, function(input)
+        if input == dragInput then
+            suppressClick = dragged
+            dragInput = nil
+            task.defer(function() suppressClick = false end)
+        end
+    end)
+    connect(launcher.Activated, function()
+        if not dragged and not suppressClick then toggle() end
+        dragged = false
+    end)
+    connect(close.Activated, function() window.Visible = false end)
+    connect(UserInputService.InputBegan, function(input, processed)
+        if not processed and not UserInputService:GetFocusedTextBox() and input.KeyCode == Enum.KeyCode.RightShift then toggle() end
+    end)
+    connect(root:GetPropertyChangedSignal("AbsoluteSize"), layout)
+    function ui:Destroy()
+        if not self.alive then return end
+        self.alive = false
+        disconnectAll(editorConnections)
+        disconnectAll(navConnections)
+        disconnectAll(self.connections)
+        gui:Destroy()
+    end
+    connect(gui.Destroying, function() ui:Destroy() end)
+    showTab(activeTab)
+    layout()
+    -- Refresh values which the original dynamic FOV / gun profiles may overwrite.
+    task.spawn(function()
+        while ui.alive do
+            task.wait(0.5)
+            if ui.alive and window.Visible then
+                for _, entry in pairs(ui.editors) do entry.refresh() end
+            end
+        end
+    end)
+    ui.showTab, ui.showSection, ui.layout = showTab, showSection, layout
+    return ui
+end
+-- CELEX MOBILE UI END
+
+local CelexUI = CreateCelexUI(getgenv().Celex)
+
 -- // Preload
 do
     do -- Renders
@@ -580,6 +1013,7 @@ do
         end   
         --
         function Celex:Unload()
+            CelexUI:Destroy()
             Celex.Locals.Macro = false
             Celex.Locals.Noclip_Macro = false
 
