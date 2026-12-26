@@ -15,6 +15,11 @@ local Settings, Celex, Luas, Visuals, Math, Color, GunsTable, ModPowers = {
         ['Intro'] = true,
     },
 
+    Mobile = {
+        ['Show Buttons'] = true,
+        ['Button Size'] = 60,
+    },
+
     Universal = {
         ['Ping Prediction'] = false,
 
@@ -534,7 +539,7 @@ local function CreateCelexUI(config)
         return object
     end
     local function outline(object)
-        make("UIStroke", object, {Color = colors.line, Thickness = 1})
+        return make("UIStroke", object, {Color = colors.line, Thickness = 1})
     end
     local function list(parent, padding)
         return make("UIListLayout", parent, {Padding = UDim.new(0, padding or 6),
@@ -561,6 +566,58 @@ local function CreateCelexUI(config)
         TextColor3 = colors.accent, TextXAlignment = Enum.TextXAlignment.Center,
         TextSize = 17, AutoButtonColor = false, ZIndex = 10})
     outline(launcher)
+    make("UICorner", launcher, {CornerRadius = UDim.new(0, 12)})
+    local mobile = type(config.Mobile) == "table" and config.Mobile or {}
+    config.Mobile = mobile
+    if type(mobile['Show Buttons']) ~= "boolean" then mobile['Show Buttons'] = true end
+    if type(mobile['Button Size']) ~= "number" then mobile['Button Size'] = 60 end
+    local controller, refreshActions
+    local dock = make("Frame", root, {Name = "QuickActions", BackgroundColor3 = colors.background,
+        BackgroundTransparency = 0.12, BorderSizePixel = 0, ZIndex = 5})
+    make("UICorner", dock, {CornerRadius = UDim.new(0, 16)})
+    outline(dock)
+    local grip = text("TextButton", dock, "CELEX  : :", {Name = "MoveActions",
+        Size = UDim2.new(1, 0, 0, 44), TextSize = 11, TextColor3 = colors.muted,
+        TextXAlignment = Enum.TextXAlignment.Center, Active = true, ZIndex = 6})
+    local actionBody = scroll(dock, "Buttons")
+    actionBody.Position = UDim2.fromOffset(8, 44)
+    actionBody.Size = UDim2.new(1, -16, 1, -52)
+    actionBody.ZIndex = 6
+    local actionButtons, busy = {}, {}
+    local actionNames = {"Lock", "Assist", "ESP", "Visuals", "Macro", "Noclip", "Sort", "Spike", "360"}
+    local dockX, dockY, dockWidth, dockHeight = 1, 0.35, 148, 188
+    local function actionState(name)
+        if controller and controller.GetMobileActionState then return controller:GetMobileActionState(name) end
+        return name == "Lock" or name == "ESP" or name == "Visuals", false, false
+    end
+    for _, name in ipairs(actionNames) do
+        local button = text("TextButton", actionBody, "", {Name = name, BackgroundTransparency = 0,
+            BackgroundColor3 = colors.field, AutoButtonColor = false, ZIndex = 6})
+        make("UICorner", button, {CornerRadius = UDim.new(0, 13)})
+        local stroke = outline(button)
+        local caption = text("TextLabel", button, name, {Name = "Caption", Size = UDim2.new(1, 0, 0.65, 0),
+            TextXAlignment = Enum.TextXAlignment.Center, TextSize = 13, ZIndex = 7})
+        local status = text("TextLabel", button, "OFF", {Name = "Status", Position = UDim2.fromScale(0, 0.6),
+            Size = UDim2.new(1, 0, 0.3, 0), TextSize = 9, TextColor3 = colors.muted,
+            TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 7})
+        actionButtons[name] = {button = button, stroke = stroke, caption = caption, status = status}
+        connect(button.Activated, function()
+            if not ui.alive or not controller or busy[name] then return end
+            local _, _, enabled = actionState(name)
+            if not enabled then return end
+            local waits = name ~= "Macro" and name ~= "Noclip"
+            if waits then busy[name] = true end
+            task.spawn(function()
+                local ok, message = pcall(controller.ActivateMobile, controller, name)
+                busy[name] = nil
+                if ui.alive then
+                    grip.Text = ok and (message or "CELEX  : :") or "ACTION UNAVAILABLE"
+                    refreshActions()
+                end
+            end)
+            refreshActions()
+        end)
+    end
     local header = make("Frame", window, {Name = "Header", Size = UDim2.new(1, 0, 0, 45),
         BackgroundTransparency = 1})
     text("TextLabel", header, "Celex", {Position = UDim2.fromOffset(12, 0),
@@ -587,7 +644,7 @@ local function CreateCelexUI(config)
     local groups = {
         Aimbot = {"Silent", "Assist", "Universal", "Checks"},
         Visuals = {"ESP", "FOV_Settings"},
-        Misc = {"Misc", "Macro", "Sorting", "FakeSpike", "Safety", "Preload"},
+        Misc = {"Mobile", "Misc", "Macro", "Sorting", "FakeSpike", "Safety", "Preload"},
     }
     local names = {FOV_Settings = "FOV", FakeSpike = "Fake Spike"}
     local choices = {
@@ -678,6 +735,7 @@ local function CreateCelexUI(config)
                     valid = parsed ~= nil and parsed == parsed and math.abs(parsed) < math.huge
                     if valid and not (path == "Universal/Cursor Offset") then valid = parsed >= 0 end
                     if valid and key:lower():find("chance") then valid = parsed <= 100 end
+                    if valid and fullPath == "Mobile/Button Size" then valid = parsed >= 48 and parsed <= 88 end
                     if valid and path == "Universal/Memory Spoofer" then
                         valid = parsed % 1 == 0 and (key == "MinimumRange" and parsed <= source.MaxRange
                             or key == "MaxRange" and parsed >= source.MinimumRange)
@@ -839,6 +897,43 @@ local function CreateCelexUI(config)
         tabButtons[name] = button
         connect(button.Activated, function() showTab(name) end)
     end
+    refreshActions = function()
+        if not ui.alive then return end
+        dock.Visible = mobile['Show Buttons'] and not window.Visible
+        local side = math.clamp(tonumber(mobile['Button Size']) or 60, 48, 88)
+        local width, height = root.AbsoluteSize.X, root.AbsoluteSize.Y
+        local columns = height < 420 and 4 or 2
+        columns = math.max(1, math.min(columns, math.floor((width - 32) / (side + 8))))
+        local visible = 0
+        for _, name in ipairs(actionNames) do
+            local entry = actionButtons[name]
+            local shown, active, enabled = actionState(name)
+            entry.button.Visible = shown
+            if shown then
+                entry.button.Size = UDim2.fromOffset(side, side)
+                entry.button.Position = UDim2.fromOffset((visible % columns) * (side + 8),
+                    math.floor(visible / columns) * (side + 8))
+                entry.button.BackgroundColor3 = active and Color3.fromRGB(17, 53, 78) or colors.field
+                entry.stroke.Color = active and colors.accent or colors.line
+                entry.caption.TextColor3 = enabled and (active and colors.accent or colors.text) or colors.muted
+                entry.status.Text = busy[name] and "..." or not enabled and "DISABLED" or
+                    (name == "Sort" or name == "Spike" or name == "360") and "TAP" or active and "ON" or "OFF"
+                visible = visible + 1
+            end
+        end
+        dockWidth = math.min(columns, math.max(visible, 1)) * (side + 8) + 8
+        local totalHeight = 44 + math.ceil(visible / columns) * (side + 8)
+        actionBody.CanvasSize = UDim2.fromOffset(0, math.ceil(visible / columns) * (side + 8))
+        dockHeight = math.min(totalHeight, math.max(88, height - 16))
+        dock.Size = UDim2.fromOffset(dockWidth, dockHeight)
+        dock.Position = UDim2.fromOffset(8 + dockX * math.max(0, width - dockWidth - 16),
+            8 + dockY * math.max(0, height - dockHeight - 16))
+    end
+    function ui:BindActions(value)
+        controller = value
+        refreshActions()
+    end
+    ui.refreshActions = refreshActions
     local function layout()
         local width, height = root.AbsoluteSize.X, root.AbsoluteSize.Y
         if width <= 0 or height <= 0 then return end
@@ -863,8 +958,12 @@ local function CreateCelexUI(config)
         launcher.Position = UDim2.fromOffset(math.clamp(launcher.Position.X.Offset, 0, math.max(0, width - 76)),
             math.clamp(launcher.Position.Y.Offset, 0, math.max(0, height - 44)))
         arrangeSections()
+        refreshActions()
     end
-    local function toggle() window.Visible = not window.Visible end
+    local function toggle()
+        window.Visible = not window.Visible
+        refreshActions()
+    end
     local dragInput, dragStart, dragOrigin, dragged, suppressClick
     connect(launcher.InputBegan, function(input)
         if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
@@ -895,7 +994,25 @@ local function CreateCelexUI(config)
         if not dragged and not suppressClick then toggle() end
         dragged = false
     end)
-    connect(close.Activated, function() window.Visible = false end)
+    local dockDrag, dockStart, dockOrigin
+    connect(grip.InputBegan, function(input)
+        if not dockDrag and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1) then
+            dockDrag, dockStart, dockOrigin = input, input.Position, dock.Position
+        end
+    end)
+    connect(UserInputService.InputChanged, function(input)
+        if not dockDrag then return end
+        if input ~= dockDrag and not (dockDrag.UserInputType == Enum.UserInputType.MouseButton1
+            and input.UserInputType == Enum.UserInputType.MouseMovement) then return end
+        local delta = input.Position - dockStart
+        local availableX = math.max(0, root.AbsoluteSize.X - dockWidth - 16)
+        local availableY = math.max(0, root.AbsoluteSize.Y - dockHeight - 16)
+        dockX = availableX > 0 and math.clamp((dockOrigin.X.Offset + delta.X - 8) / availableX, 0, 1) or 0
+        dockY = availableY > 0 and math.clamp((dockOrigin.Y.Offset + delta.Y - 8) / availableY, 0, 1) or 0
+        refreshActions()
+    end)
+    connect(UserInputService.InputEnded, function(input) if input == dockDrag then dockDrag = nil end end)
+    connect(close.Activated, function() window.Visible = false; refreshActions() end)
     connect(UserInputService.InputBegan, function(input, processed)
         if not processed and not UserInputService:GetFocusedTextBox() and input.KeyCode == Enum.KeyCode.RightShift then toggle() end
     end)
@@ -914,7 +1031,8 @@ local function CreateCelexUI(config)
     -- Refresh values which the original dynamic FOV / gun profiles may overwrite.
     task.spawn(function()
         while ui.alive do
-            task.wait(0.5)
+            task.wait(0.2)
+            if ui.alive then refreshActions() end
             if ui.alive and window.Visible then
                 for _, entry in pairs(ui.editors) do entry.refresh() end
             end
@@ -999,6 +1117,9 @@ do
         --
         function Celex:MousePosition()
             local CursorOffset = Celex:CursorOffset()
+            if UserInputService.TouchEnabled and not UserInputService.MouseEnabled then
+                return Workspace.CurrentCamera.ViewportSize / 2 + CursorOffset
+            end
             return UserInputService:GetMouseLocation() + CursorOffset
         end
         --
@@ -1014,6 +1135,8 @@ do
         --
         function Celex:Unload()
             CelexUI:Destroy()
+            Celex.Locals.Unloaded = true
+            if Celex.Locals.MobileSpike then Network.IncomingReplicationLag = 0 end
             Celex.Locals.Macro = false
             Celex.Locals.Noclip_Macro = false
 
@@ -2717,24 +2840,79 @@ do
             local Cameras = require(Client.PlayerScripts.PlayerModule):GetCameras()
             local Controller = Cameras.activeCameraController
             --
-            function Celex:InputLoop(textbox)
+            -- CELEX MOBILE ACTIONS BEGIN
+            function Celex:GetMobileActionState(action)
+                local config = getgenv().Celex
+                if not config or self.Locals.Unloaded then return false, false, false end
+                local shared = config.Universal['Use One Key For Silent & Assist']
+                if action == "Lock" then
+                    return true, self.Locals.SilentAim_Targ ~= nil or (shared and self.Locals.AimAssist_Targ ~= nil),
+                        (config.Silent.Enabled and config.Silent.Mode == "Target") or (shared and config.Assist.Enabled)
+                elseif action == "Assist" then
+                    return not shared and config.Assist.Enabled, self.Locals.AimAssist_Targ ~= nil, config.Assist.Enabled
+                elseif action == "ESP" then return true, config.ESP.Main.Enabled, true
+                elseif action == "Visuals" then return true, not self.Locals.HideVisuals, true
+                elseif action == "Macro" then
+                    return config.Macro.Enabled, self.Locals.Macro, config.Macro.Enabled and type(keypress) == "function" and type(keyrelease) == "function"
+                elseif action == "Noclip" then return config.Macro.Noclip_Macro.Enabled, self.Locals.Noclip_Macro, config.Macro.Noclip_Macro.Enabled
+                elseif action == "Sort" then return config.Sorting.Enabled, self.Locals.Sorting, config.Sorting.Enabled
+                elseif action == "Spike" then return config.FakeSpike.Enabled, self.Locals.MobileSpike or false, config.FakeSpike.Enabled
+                elseif action == "360" then return config.Misc['360 Bind'].Enabled, self.Locals.IsD360, config.Misc['360 Bind'].Enabled end
+                return false, false, false
+            end
+            function Celex:ActivateMobile(action)
+                local _, _, enabled = self:GetMobileActionState(action)
+                if not enabled then return "DISABLED" end
+                local config = getgenv().Celex
+                if action == "Lock" and config.Universal['Use One Key For Silent & Assist']
+                    and (self.Locals.SilentAim_Targ or self.Locals.AimAssist_Targ) then
+                    self.Locals.SilentAim_Targ, self.Locals.AimAssist_Targ = nil, nil
+                    return "UNLOCKED"
+                end
+                if action == "ESP" then config.ESP.Main.Enabled = not config.ESP.Main.Enabled
+                elseif action == "Visuals" then self.Locals.HideVisuals = not self.Locals.HideVisuals
+                else
+                    local ok = pcall(self.InputLoop, {KeyCode = Enum.KeyCode.Unknown}, false, action)
+                    if not ok then
+                        if action == "Macro" then self.Locals.Macro = false
+                        elseif action == "Noclip" then self.Locals.Noclip_Macro = false
+                        elseif action == "Spike" then
+                            self.Locals.MobileSpike = false
+                            Network.IncomingReplicationLag = 0
+                        end
+                        return "ACTION UNAVAILABLE"
+                    end
+                end
+                if action == "Lock" or action == "Assist" then
+                    local _, active = self:GetMobileActionState(action)
+                    return active and "LOCKED" or "UNLOCKED / NO TARGET"
+                end
+            end
+            -- CELEX MOBILE ACTIONS END
+            function Celex:InputLoop(textbox, action)
+                local function requested(name, key)
+                    return action == name or (not action and self.KeyCode == key)
+                end
                 if not textbox then
-                    if getgenv().Celex["Safety"]["Panic Key"].Enabled and self.KeyCode == Enum.KeyCode[getgenv().Celex["Safety"]["Panic Key"]["Key_1"]:upper()] and UserInputService:IsKeyDown(Enum.KeyCode[getgenv().Celex["Safety"]["Panic Key"]["Key_2"]:upper()]) then
+                    if not action and getgenv().Celex["Safety"]["Panic Key"].Enabled and self.KeyCode == Enum.KeyCode[getgenv().Celex["Safety"]["Panic Key"]["Key_1"]:upper()] and UserInputService:IsKeyDown(Enum.KeyCode[getgenv().Celex["Safety"]["Panic Key"]["Key_2"]:upper()]) then
                         Celex:Unload()
-                    elseif getgenv().Celex["Safety"]["Hide Visuals"].Enabled and self.KeyCode == Enum.KeyCode[getgenv().Celex["Safety"]["Hide Visuals"]["Key_1"]:upper()] and UserInputService:IsKeyDown(Enum.KeyCode[getgenv().Celex["Safety"]["Hide Visuals"]["Key_2"]:upper()]) then
+                    elseif not action and getgenv().Celex["Safety"]["Hide Visuals"].Enabled and self.KeyCode == Enum.KeyCode[getgenv().Celex["Safety"]["Hide Visuals"]["Key_1"]:upper()] and UserInputService:IsKeyDown(Enum.KeyCode[getgenv().Celex["Safety"]["Hide Visuals"]["Key_2"]:upper()]) then
                         Celex.Locals.HideVisuals = not Celex.Locals.HideVisuals
-                    elseif getgenv().Celex["Macro"].Enabled and getgenv().Celex["Macro"].BypassMacroAbuse and getgenv().Celex["Macro"].Type ~= "First" and getrenv()._G.HoldGunBool and self.KeyCode == Enum.KeyCode["I"] then
+                    elseif not action and getgenv().Celex["Macro"].Enabled and getgenv().Celex["Macro"].BypassMacroAbuse and getgenv().Celex["Macro"].Type ~= "First" and getrenv()._G.HoldGunBool and self.KeyCode == Enum.KeyCode["I"] then
                         Controller:SetCameraToSubjectDistance(Controller.currentSubjectDistance - 5);
-                    elseif getgenv().Celex["Macro"].Enabled and getgenv().Celex["Macro"].BypassMacroAbuse and getgenv().Celex["Macro"].Type ~= "First" and getrenv()._G.HoldGunBool and self.KeyCode == Enum.KeyCode["O"] then
+                    elseif not action and getgenv().Celex["Macro"].Enabled and getgenv().Celex["Macro"].BypassMacroAbuse and getgenv().Celex["Macro"].Type ~= "First" and getrenv()._G.HoldGunBool and self.KeyCode == Enum.KeyCode["O"] then
                         Controller:SetCameraToSubjectDistance(Controller.currentSubjectDistance + 5);
-                    elseif getgenv().Celex["Macro"].Enabled and getgenv().Celex["Macro"].Type == "First" and getrenv()._G.HoldGunBool and self.KeyCode == Enum.KeyCode["I"] then
+                    elseif not action and getgenv().Celex["Macro"].Enabled and getgenv().Celex["Macro"].Type == "First" and getrenv()._G.HoldGunBool and self.KeyCode == Enum.KeyCode["I"] then
                         Controller:SetCameraToSubjectDistance(Controller.currentSubjectDistance - 0.6);
-                    elseif getgenv().Celex["Macro"].Enabled and getgenv().Celex["Macro"].Type == "First" and getrenv()._G.HoldGunBool and self.KeyCode == Enum.KeyCode["O"] then
+                    elseif not action and getgenv().Celex["Macro"].Enabled and getgenv().Celex["Macro"].Type == "First" and getrenv()._G.HoldGunBool and self.KeyCode == Enum.KeyCode["O"] then
                         Controller:SetCameraToSubjectDistance(Controller.currentSubjectDistance + 0.6);
-                    elseif getgenv().Celex["Macro"].Enabled and self.KeyCode == Enum.KeyCode[getgenv().Celex["Macro"].Keybind:upper()] then
+                    elseif getgenv().Celex["Macro"].Enabled and requested("Macro", Enum.KeyCode[getgenv().Celex["Macro"].Keybind:upper()]) then
                         Celex.Locals.Macro = not Celex.Locals.Macro
     
-                        repeat
+                        local run = (Celex.Locals.MacroRun or 0) + 1
+                        Celex.Locals.MacroRun = run
+                        while Celex.Locals.Macro and not Celex.Locals.Unloaded and Celex.Locals.MacroRun == run
+                            and getgenv().Celex and getgenv().Celex.Macro.Enabled do
                             game:GetService("RunService").Heartbeat:wait()
                             keypress(73)
                             game:GetService("RunService").Heartbeat:wait()
@@ -2744,47 +2922,55 @@ do
                             game:GetService("RunService").Heartbeat:wait()
                             keyrelease(79)
                             game:GetService("RunService").Heartbeat:wait()
-                        until not Celex.Locals.Macro
-                    elseif getgenv().Celex["Macro"]["Noclip_Macro"].Enabled and self.KeyCode == Enum.KeyCode[getgenv().Celex["Macro"]["Noclip_Macro"].Keybind:upper()] then
+                        end
+                        if Celex.Locals.MacroRun == run then Celex.Locals.Macro = false end
+                    elseif getgenv().Celex["Macro"]["Noclip_Macro"].Enabled and requested("Noclip", Enum.KeyCode[getgenv().Celex["Macro"]["Noclip_Macro"].Keybind:upper()]) then
                         Celex.Locals.Noclip_Macro = not Celex.Locals.Noclip_Macro
                         
-                        repeat
+                        local run = (Celex.Locals.NoclipRun or 0) + 1
+                        Celex.Locals.NoclipRun = run
+                        while Celex.Locals.Noclip_Macro and not Celex.Locals.Unloaded and Celex.Locals.NoclipRun == run
+                            and getgenv().Celex and getgenv().Celex.Macro.Noclip_Macro.Enabled do
                             if Client.Backpack:FindFirstChild(tostring(getgenv().Celex["Macro"]["Noclip_Macro"]["Gun"])) then
                                 Client.Character.Humanoid:EquipTool(Client.Backpack:FindFirstChild(tostring(getgenv().Celex["Macro"]["Noclip_Macro"]["Gun"])))
                                 task.wait(0.1)
                                 Client.Character.Humanoid:UnequipTools()
                             end
                             task.wait(0.1)
-                        until not Celex.Locals.Noclip_Macro
-                    elseif getgenv().Celex["FakeSpike"].Enabled and self.KeyCode == Enum.KeyCode[getgenv().Celex["FakeSpike"].Keybind:upper()] then
+                        end
+                        if Celex.Locals.NoclipRun == run then Celex.Locals.Noclip_Macro = false end
+                    elseif getgenv().Celex["FakeSpike"].Enabled and requested("Spike", Enum.KeyCode[getgenv().Celex["FakeSpike"].Keybind:upper()]) then
+                        if Celex.Locals.MobileSpike then return end
+                        Celex.Locals.MobileSpike = true
                         Network.IncomingReplicationLag = getgenv().Celex["FakeSpike"].Ammount
                         task.wait(1.5)
                         Network.IncomingReplicationLag = 0
-                    elseif getgenv().Celex["Sorting"].Enabled and self.KeyCode == Enum.KeyCode[getgenv().Celex["Sorting"].Keybind] then
+                        Celex.Locals.MobileSpike = false
+                    elseif getgenv().Celex["Sorting"].Enabled and requested("Sort", Enum.KeyCode[getgenv().Celex["Sorting"].Keybind]) then
                         Celex:SortInventory()
-                    elseif getgenv().Celex["Assist"].Enabled and not getgenv().Celex['Universal']['Use One Key For Silent & Assist'] and self.KeyCode == Enum.KeyCode[getgenv().Celex["Assist"].Keybind:upper()] then
+                    elseif getgenv().Celex["Assist"].Enabled and not getgenv().Celex['Universal']['Use One Key For Silent & Assist'] and requested("Assist", Enum.KeyCode[getgenv().Celex["Assist"].Keybind:upper()]) then
                         if Celex.Locals.AimAssist_Targ then
                             Celex.Locals.AimAssist_Targ = nil
                         else
-                            Celex.Locals.AimAssist_Targ = Celex:GetClosestTarget(getgenv().Celex["Assist"]["HitParts"], "Assist")
+                            Celex.Locals.AimAssist_Targ = Celex:GetClosestTarget(getgenv().Celex["Assist"], "Assist")
                         end
-                    elseif getgenv().Celex["Silent"].Enabled and not getgenv().Celex['Universal']['Use One Key For Silent & Assist'] and getgenv().Celex["Silent"]["Mode"] == "Target" and self.KeyCode == Enum.KeyCode[getgenv().Celex["Silent"].Keybind:upper()] then
+                    elseif getgenv().Celex["Silent"].Enabled and not getgenv().Celex['Universal']['Use One Key For Silent & Assist'] and getgenv().Celex["Silent"]["Mode"] == "Target" and requested("Lock", Enum.KeyCode[getgenv().Celex["Silent"].Keybind:upper()]) then
                         if Celex.Locals.SilentAim_Targ then
                             Celex.Locals.SilentAim_Targ = nil
                         else
-                            Celex.Locals.SilentAim_Targ = Celex:GetClosestTarget(getgenv().Celex["Silent"]["HitParts"], "Silent")
+                            Celex.Locals.SilentAim_Targ = Celex:GetClosestTarget(getgenv().Celex["Silent"], "Silent")
                             if getgenv().Celex["Silent"]["Notify On Lock"] then
                                 if Celex.Locals.SilentAim_Targ ~= nil then
                                     game:GetService("StarterGui"):SetCore("SendNotification",{Title = "Celex", Text = "Locked onto "..Celex.Locals.SilentAim_Targ.Name, Icon = "rbxassetid://14664523619"})
                                 end
                             end
                         end
-                    elseif getgenv().Celex['Universal']['Use One Key For Silent & Assist'] and self.KeyCode == Enum.KeyCode[getgenv().Celex['Universal'].BothKey:upper()] then
+                    elseif getgenv().Celex['Universal']['Use One Key For Silent & Assist'] and requested("Lock", Enum.KeyCode[getgenv().Celex['Universal'].BothKey:upper()]) then
                         if getgenv().Celex["Silent"].Enabled and getgenv().Celex["Silent"]["Mode"] == "Target" then
                             if Celex.Locals.SilentAim_Targ then
                                 Celex.Locals.SilentAim_Targ = nil
                             else
-                                Celex.Locals.SilentAim_Targ = Celex:GetClosestTarget(getgenv().Celex["Silent"]["HitParts"], "Silent")
+                                Celex.Locals.SilentAim_Targ = Celex:GetClosestTarget(getgenv().Celex["Silent"], "Silent")
                                 if getgenv().Celex["Silent"]["Notify On Lock"] then
                                     if Celex.Locals.SilentAim_Targ ~= nil then
                                         game:GetService("StarterGui"):SetCore("SendNotification",{Title = "Celex", Text = "Locked onto "..Celex.Locals.SilentAim_Targ.Name, Icon = "rbxassetid://14664523619"})
@@ -2797,11 +2983,11 @@ do
                             if Celex.Locals.AimAssist_Targ then
                                 Celex.Locals.AimAssist_Targ = nil
                             else
-                                Celex.Locals.AimAssist_Targ = Celex:GetClosestTarget(getgenv().Celex["Assist"]["HitParts"], "Assist")
+                                Celex.Locals.AimAssist_Targ = Celex:GetClosestTarget(getgenv().Celex["Assist"], "Assist")
                             end
                         end
 
-                    elseif getgenv().Celex["Misc"]["360 Bind"].Enabled and self.KeyCode == Enum.KeyCode[getgenv().Celex["Misc"]["360 Bind"].Keybind:upper()] then
+                    elseif getgenv().Celex["Misc"]["360 Bind"].Enabled and requested("360", Enum.KeyCode[getgenv().Celex["Misc"]["360 Bind"].Keybind:upper()]) then
                         if Celex.Locals.IsD360 then
                             return
                         end
@@ -3036,6 +3222,7 @@ if Client.Character then -- Setup Silent Aim Connection
     Celex:CharacterAddedEvent(Client.Character); 
 end
 
+CelexUI:BindActions(Celex)
 Celex:ImportConnection(UserInputService.InputBegan, Celex.InputLoop); -- // Main Input Handler
 
 Celex:ImportConnection(Players.PlayerAdded, LPH_NO_VIRTUALIZE(function(Player) 

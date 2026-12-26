@@ -87,12 +87,33 @@ function Instance.new(class)
     })
 end
 local deferred = {}
-local task = {spawn=function() end, wait=function() end, defer=function(fn) table.insert(deferred,fn) end}
+local spawned = {}
+local task = {wait=function() coroutine.yield() end, defer=function(fn) table.insert(deferred,fn) end}
+function task.spawn(fn)
+    local thread = coroutine.create(fn)
+    table.insert(spawned, thread)
+    local ok, err = coroutine.resume(thread)
+    assert(ok, err)
+    return thread
+end
 local function flush() for _, fn in ipairs(deferred) do fn() end; table.clear(deferred) end
 local playerGui = Instance.new("PlayerGui")
 local Players = {LocalPlayer={WaitForChild=function() return playerGui end}}
-local UserInputService = {InputBegan=signal(),InputChanged=signal(),InputEnded=signal(),GetFocusedTextBox=function() return nil end}
+local UserInputService = {InputBegan=signal(),InputChanged=signal(),InputEnded=signal(),GetFocusedTextBox=function() return nil end,IsKeyDown=function() return false end}
 local SilentAimCircle, AimAssistCircle, TargetDot, TargetLine = {}, {}, {}, {}
+local target = {Name="TestTarget"}
+local Celex = {Locals={Macro=false,Noclip_Macro=false,Sorting=false,HideVisuals=false,IsD360=false}}
+function Celex:GetClosestTarget(options, mode)
+    check(type(options.HitParts)=="table", "target selection receives full settings")
+    check(mode=="Silent" or mode=="Assist", "valid target mode")
+    return target
+end
+function Celex:SortInventory() self.sorted=(self.sorted or 0)+1 end
+local game = {GetService=function() return {SetCore=function() end,Heartbeat={wait=task.wait}} end}
+local pressed, released = {}, {}
+local function keypress(key) table.insert(pressed,key) end
+local function keyrelease(key) table.insert(released,key) end
+local Network = {IncomingReplicationLag=0}
 
 -- INSERT IMPLEMENTATION HERE
 
@@ -108,7 +129,7 @@ check(not window.Visible, "close button")
 UserInputService.InputBegan:Fire({KeyCode=Enum.KeyCode.RightShift}, false)
 check(window.Visible, "desktop shortcut")
 
-local groups = {Aimbot={"Silent","Assist","Universal","Checks"},Visuals={"ESP","FOV_Settings"},Misc={"Misc","Macro","Sorting","FakeSpike","Safety","Preload"}}
+local groups = {Aimbot={"Silent","Assist","Universal","Checks"},Visuals={"ESP","FOV_Settings"},Misc={"Mobile","Misc","Macro","Sorting","FakeSpike","Safety","Preload"}}
 local covered = {}
 local function cover(source, path)
     for key, value in pairs(source) do
@@ -186,10 +207,113 @@ check(launcher.Position.X.Offset<=844-76 and launcher.Position.Y.Offset<=350-44,
 launcher.Activated:Fire()
 check(window.Visible~=before,"tap after drag works")
 ui.showTab("Visuals")
+-- Mobile action dispatch uses the actual input handler, including overlapping keybinds.
+Settings.Silent['Notify On Lock'] = false
+Settings.Universal['Use One Key For Silent & Assist'] = true
+Settings.Silent.Enabled, Settings.Assist.Enabled, Settings.Silent.Mode = true, true, "Target"
+Celex:ActivateMobile("Lock")
+check(Celex.Locals.SilentAim_Targ==target and Celex.Locals.AimAssist_Targ==target,"shared mobile lock")
+Celex:ActivateMobile("Lock")
+check(Celex.Locals.SilentAim_Targ==nil and Celex.Locals.AimAssist_Targ==nil,"shared unlock")
+Celex.Locals.AimAssist_Targ=target
+Celex:ActivateMobile("Lock")
+check(not Celex.Locals.SilentAim_Targ and not Celex.Locals.AimAssist_Targ,"partial shared lock releases both")
+Settings.Universal['Use One Key For Silent & Assist'] = false
+Settings.Silent.Keybind, Settings.Assist.Keybind = "C", "C"
+Celex:ActivateMobile("Assist")
+check(Celex.Locals.AimAssist_Targ==target and not Celex.Locals.SilentAim_Targ,"named assist ignores key collision")
+Celex:ActivateMobile("Lock")
+check(Celex.Locals.SilentAim_Targ==target,"independent lock")
+Settings.Silent.Enabled = false
+Celex.Locals.SilentAim_Targ = nil
+check(Celex:ActivateMobile("Lock")=="DISABLED" and not Celex.Locals.SilentAim_Targ,"disabled lock is inert")
+Settings.Silent.Enabled = true
+local savedTarget = target
+target = nil
+Celex:ActivateMobile("Lock")
+check(not Celex.Locals.SilentAim_Targ,"no target handled")
+target = savedTarget
+local espBefore=Settings.ESP.Main.Enabled
+Celex:ActivateMobile("ESP")
+check(Settings.ESP.Main.Enabled~=espBefore,"quick ESP toggle")
+Celex:ActivateMobile("Visuals")
+check(Celex.Locals.HideVisuals,"quick hide visuals")
+Settings.Sorting.Enabled = true
+Celex:ActivateMobile("Sort")
+check(Celex.sorted==1,"sort action")
+Settings.FakeSpike.Enabled = true
+local spikeThread=task.spawn(function() Celex:ActivateMobile("Spike") end)
+check(Network.IncomingReplicationLag==Settings.FakeSpike.Ammount,"spike starts")
+local _,spiking=Celex:GetMobileActionState("Spike")
+check(spiking,"spike status active")
+check(coroutine.resume(spikeThread),"spike completes")
+check(Network.IncomingReplicationLag==0 and not Celex.Locals.MobileSpike,"spike resets")
+Settings.Macro.Enabled=true
+local macroThread=task.spawn(function() Celex:ActivateMobile("Macro") end)
+check(Celex.Locals.Macro,"macro starts on tap")
+Celex:ActivateMobile("Macro")
+check(not Celex.Locals.Macro,"macro stops on second tap")
+for _=1,5 do if coroutine.status(macroThread)~="dead" then check(coroutine.resume(macroThread),"macro pending cycle exits") end end
+check(coroutine.status(macroThread)=="dead" and #pressed==#released,"macro releases held keys")
+Settings.Macro.Enabled=false
+
+if not window.Visible then launcher.Activated:Fire() end
+ui:BindActions(Celex)
+local dock=safe:FindFirstChild("QuickActions")
+local actionBody=dock:FindFirstChild("Buttons")
+local quickLock=actionBody:FindFirstChild("Lock")
+check(not dock.Visible,"quick panel hidden while settings open")
+window:FindFirstChild("Header"):FindFirstChild("Close").Activated:Fire()
+check(dock.Visible,"quick panel available with menu closed")
+check(quickLock.Size.X.Offset==60 and quickLock.Size.Y.Offset==60,"square mobile buttons")
+check(quickLock:FindFirstChild("UICorner")~=nil,"rounded button corners")
+quickLock.Activated:Fire()
+check(Celex.Locals.SilentAim_Targ==target,"Lock touch invokes actual action")
+check(quickLock:FindFirstChild("Status").Text=="ON","lock highlight follows action")
+quickLock.Activated:Fire()
+check(not Celex.Locals.SilentAim_Targ and quickLock:FindFirstChild("Status").Text=="OFF","Lock touch releases target")
+local quickESP=actionBody:FindFirstChild("ESP")
+local quickBefore=Settings.ESP.Main.Enabled
+quickESP.Activated:Fire()
+check(Settings.ESP.Main.Enabled~=quickBefore,"ESP touch wired")
+Settings.Universal['Use One Key For Silent & Assist']=true
+Settings.Macro.Noclip_Macro.Enabled=true
+ui.refreshActions()
+check(not actionBody:FindFirstChild("Assist").Visible,"shared mode hides redundant Assist")
+check(actionBody:FindFirstChild("Noclip").Visible,"optional action appears from config")
+Settings.Mobile['Button Size']=72
+ui.refreshActions()
+check(quickLock.Size.X.Offset==72,"configurable touch size")
+Settings.Mobile['Show Buttons']=false
+ui.refreshActions()
+check(not dock.Visible,"quick panel visibility setting")
+Settings.Mobile['Show Buttons']=true
+ui.refreshActions()
+safe.AbsoluteSize=Vector2.new(390,760); ui.layout()
+local grip=dock:FindFirstChild("MoveActions")
+local dockTouch={UserInputType=Enum.UserInputType.Touch,Position=Vector2.new(100,100)}
+grip.InputBegan:Fire(dockTouch)
+dockTouch.Position=Vector2.new(-5000,5000)
+UserInputService.InputChanged:Fire(dockTouch)
+UserInputService.InputEnded:Fire(dockTouch)
+check(dock.Position.X.Offset==8,"dock drag clamps left")
+check(dock.Position.Y.Offset+dock.Size.Y.Offset<=760-8,"dock drag clamps bottom")
+safe.AbsoluteSize=Vector2.new(640,280); ui.layout()
+check(dock.Position.Y.Offset+dock.Size.Y.Offset<=280-8,"rotation keeps dock within screen")
+check(actionBody.CanvasSize.Y.Offset>0,"action list supports scrolling")
+launcher.Activated:Fire()
+check(window.Visible and not dock.Visible,"opening settings hides quick panel")
+Celex.Locals.Unloaded=true
+check(Celex:ActivateMobile("Lock")=="DISABLED","unloaded controller is inert")
+Celex.Locals.Unloaded=false
+
 local baseline=connectionCount()
 for _=1,20 do ui.showTab("Misc"); ui.showTab("Aimbot"); ui.showTab("Visuals") end
 check(connectionCount()==baseline,"tab switching does not leak connections")
-local replacement=CreateCelexUI(Settings)
+local oldConfig=table.clone(Settings)
+oldConfig.Mobile=nil
+local replacement=CreateCelexUI(oldConfig)
+check(oldConfig.Mobile['Show Buttons']==true and oldConfig.Mobile['Button Size']==60,"older config gains mobile defaults")
 check(not ui.alive and ui.gui.destroyed,"reinjection cleans previous UI")
 replacement:Destroy(); replacement:Destroy()
 check(connectionCount()==0,"unload disconnects all handlers")
