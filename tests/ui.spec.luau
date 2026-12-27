@@ -36,6 +36,7 @@ function UDim2.fromScale(x, y) return UDim2.new(x,0,y,0) end
 function UDim2.fromOffset(x, y) return UDim2.new(0,x,0,y) end
 local Color3 = {}
 function Color3.fromRGB(r, g, b) return {R=r/255,G=g/255,B=b/255,__type="Color3"} end
+local ColorSequence = {new=function(a,b) return {a,b} end}
 local nativeTypeof = typeof
 local function typeof(value) return type(value)=="table" and value.__type or nativeTypeof(value) end
 local Enum = setmetatable({}, {__index = function(t, category)
@@ -203,7 +204,7 @@ UserInputService.InputChanged:Fire(touch)
 UserInputService.InputEnded:Fire(touch)
 launcher.Activated:Fire(); flush()
 check(window.Visible==before,"drag does not toggle menu")
-check(launcher.Position.X.Offset<=844-76 and launcher.Position.Y.Offset<=350-44,"launcher clamped")
+check(launcher.Position.X.Offset<=844-56 and launcher.Position.Y.Offset<=350-56,"launcher clamped")
 launcher.Activated:Fire()
 check(window.Visible~=before,"tap after drag works")
 ui.showTab("Visuals")
@@ -259,50 +260,84 @@ Settings.Macro.Enabled=false
 
 if not window.Visible then launcher.Activated:Fire() end
 ui:BindActions(Celex)
-local dock=safe:FindFirstChild("QuickActions")
-local actionBody=dock:FindFirstChild("Buttons")
-local quickLock=actionBody:FindFirstChild("Lock")
-check(not dock.Visible,"quick panel hidden while settings open")
+local quickLock=safe:FindFirstChild("Action_Lock")
+check(safe:FindFirstChild("QuickActions")==nil,"shared panel removed")
+check(not quickLock.Visible,"floating actions hidden while settings open")
+check(window:FindFirstChild("UICorner")~=nil,"rounded main menu")
 window:FindFirstChild("Header"):FindFirstChild("Close").Activated:Fire()
-check(dock.Visible,"quick panel available with menu closed")
+check(quickLock.Visible,"floating actions available with menu closed")
 check(quickLock.Size.X.Offset==60 and quickLock.Size.Y.Offset==60,"square mobile buttons")
 check(quickLock:FindFirstChild("UICorner")~=nil,"rounded button corners")
+check(quickLock:FindFirstChild("Caption").Text=="CELEX" and quickLock:FindFirstChild("Logo").Text=="C","aim button branding")
+check(quickLock:FindFirstChild("UIGradient")~=nil,"button shading")
+for _,name in ipairs({"Lock","Assist","ESP","Visuals","Macro","Noclip","Sort","Spike","360"}) do
+    local button=safe:FindFirstChild("Action_"..name)
+    check(button~=nil and button.Parent==safe and button.Visible,"separate on-screen button: "..name)
+end
 quickLock.Activated:Fire()
 check(Celex.Locals.SilentAim_Targ==target,"Lock touch invokes actual action")
-check(quickLock:FindFirstChild("Status").Text=="ON","lock highlight follows action")
+check(quickLock:FindFirstChild("UIStroke").Thickness==1.5,"lock highlight follows action")
 quickLock.Activated:Fire()
-check(not Celex.Locals.SilentAim_Targ and quickLock:FindFirstChild("Status").Text=="OFF","Lock touch releases target")
-local quickESP=actionBody:FindFirstChild("ESP")
+check(not Celex.Locals.SilentAim_Targ and quickLock:FindFirstChild("UIStroke").Thickness==1,"Lock touch releases target")
+local quickESP=safe:FindFirstChild("Action_ESP")
 local quickBefore=Settings.ESP.Main.Enabled
 quickESP.Activated:Fire()
 check(Settings.ESP.Main.Enabled~=quickBefore,"ESP touch wired")
 Settings.Universal['Use One Key For Silent & Assist']=true
 Settings.Macro.Noclip_Macro.Enabled=true
 ui.refreshActions()
-check(not actionBody:FindFirstChild("Assist").Visible,"shared mode hides redundant Assist")
-check(actionBody:FindFirstChild("Noclip").Visible,"optional action appears from config")
+check(safe:FindFirstChild("Action_Assist"):FindFirstChild("Status").Text=="LINKED","shared assist indicates linked mode")
+check(safe:FindFirstChild("Action_Noclip").Visible,"individual noclip action remains available")
 Settings.Mobile['Button Size']=72
 ui.refreshActions()
 check(quickLock.Size.X.Offset==72,"configurable touch size")
 Settings.Mobile['Show Buttons']=false
 ui.refreshActions()
-check(not dock.Visible,"quick panel visibility setting")
+check(not quickLock.Visible and not quickESP.Visible,"all-buttons visibility setting")
 Settings.Mobile['Show Buttons']=true
+Settings.Mobile.Buttons.Spike=false
 ui.refreshActions()
+check(not safe:FindFirstChild("Action_Spike").Visible and quickLock.Visible,"per-module visibility setting")
+Settings.Mobile.Buttons.Spike=true
 safe.AbsoluteSize=Vector2.new(390,760); ui.layout()
-local grip=dock:FindFirstChild("MoveActions")
-local dockTouch={UserInputType=Enum.UserInputType.Touch,Position=Vector2.new(100,100)}
-grip.InputBegan:Fire(dockTouch)
-dockTouch.Position=Vector2.new(-5000,5000)
-UserInputService.InputChanged:Fire(dockTouch)
-UserInputService.InputEnded:Fire(dockTouch)
-check(dock.Position.X.Offset==8,"dock drag clamps left")
-check(dock.Position.Y.Offset+dock.Size.Y.Offset<=760-8,"dock drag clamps bottom")
+Celex.Locals.SilentAim_Targ,Celex.Locals.AimAssist_Targ=nil,nil
+local espX,espY=quickESP.Position.X.Offset,quickESP.Position.Y.Offset
+local buttonTouch={UserInputType=Enum.UserInputType.Touch,Position=Vector2.new(100,100)}
+quickLock.InputBegan:Fire(buttonTouch)
+buttonTouch.Position=Vector2.new(-5000,5000)
+UserInputService.InputChanged:Fire(buttonTouch)
+UserInputService.InputEnded:Fire(buttonTouch)
+quickLock.Activated:Fire()
+check(not Celex.Locals.SilentAim_Targ,"dragging aim does not activate lock")
+check(quickLock.Position.X.Offset==8,"individual button drag clamps left")
+check(quickLock.Position.Y.Offset+quickLock.Size.Y.Offset<=760-8,"individual button drag clamps bottom")
+check(quickESP.Position.X.Offset==espX and quickESP.Position.Y.Offset==espY,"moving aim leaves ESP in place")
+local lockX,lockY=quickLock.Position.X.Offset,quickLock.Position.Y.Offset
+ui.refreshActions()
+check(quickLock.Position.X.Offset==lockX and quickLock.Position.Y.Offset==lockY,"refresh retains independent position")
+local tap={UserInputType=Enum.UserInputType.Touch,Position=Vector2.new(10,700)}
+quickLock.InputBegan:Fire(tap);UserInputService.InputEnded:Fire(tap);quickLock.Activated:Fire()
+check(Celex.Locals.SilentAim_Targ==target,"tap after independent drag works")
+Celex.Locals.SilentAim_Targ,Celex.Locals.AimAssist_Targ=nil,nil
+
+local visuals=safe:FindFirstChild("Action_Visuals")
+local first={UserInputType=Enum.UserInputType.Touch,Position=Vector2.new(100,100)}
+local second={UserInputType=Enum.UserInputType.Touch,Position=Vector2.new(200,100)}
+quickESP.InputBegan:Fire(first);visuals.InputBegan:Fire(second)
+first.Position=Vector2.new(150,180);UserInputService.InputChanged:Fire(first)
+local movedESP=quickESP.Position.X.Offset
+second.Position=Vector2.new(250,220);UserInputService.InputChanged:Fire(second)
+check(quickESP.Position.X.Offset==movedESP,"second finger does not move another button")
+UserInputService.InputEnded:Fire(first);UserInputService.InputEnded:Fire(second)
 safe.AbsoluteSize=Vector2.new(640,280); ui.layout()
-check(dock.Position.Y.Offset+dock.Size.Y.Offset<=280-8,"rotation keeps dock within screen")
-check(actionBody.CanvasSize.Y.Offset>0,"action list supports scrolling")
+for _,child in ipairs(safe.children) do
+    if child.Name:match("^Action_") then
+        check(child.Position.X.Offset>=8 and child.Position.X.Offset+child.Size.X.Offset<=640-8,"rotation keeps button within screen width")
+        check(child.Position.Y.Offset>=8 and child.Position.Y.Offset+child.Size.Y.Offset<=280-8,"rotation keeps button within screen height")
+    end
+end
 launcher.Activated:Fire()
-check(window.Visible and not dock.Visible,"opening settings hides quick panel")
+check(window.Visible and not quickLock.Visible,"opening settings hides floating buttons")
 Celex.Locals.Unloaded=true
 check(Celex:ActivateMobile("Lock")=="DISABLED","unloaded controller is inert")
 Celex.Locals.Unloaded=false

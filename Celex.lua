@@ -18,6 +18,11 @@ local Settings, Celex, Luas, Visuals, Math, Color, GunsTable, ModPowers = {
     Mobile = {
         ['Show Buttons'] = true,
         ['Button Size'] = 60,
+        ['Buttons'] = {
+            ['Lock'] = true, ['Assist'] = true, ['ESP'] = true,
+            ['Visuals'] = true, ['Macro'] = true, ['Noclip'] = true,
+            ['Sort'] = true, ['Spike'] = true, ['360'] = true,
+        },
     },
 
     Universal = {
@@ -539,7 +544,11 @@ local function CreateCelexUI(config)
         return object
     end
     local function outline(object)
-        return make("UIStroke", object, {Color = colors.line, Thickness = 1})
+        return make("UIStroke", object, {Color = colors.line, Thickness = 1,
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border})
+    end
+    local function rounded(object, radius)
+        return make("UICorner", object, {CornerRadius = UDim.new(0, radius or 10)})
     end
     local function list(parent, padding)
         return make("UIListLayout", parent, {Padding = UDim.new(0, padding or 6),
@@ -560,49 +569,68 @@ local function CreateCelexUI(config)
         Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = colors.background,
         BorderSizePixel = 0, ClipsDescendants = true, Visible = false, Active = true})
     outline(window)
-    local launcher = text("TextButton", root, "Celex", {Name = "OpenCelex",
-        Position = UDim2.fromOffset(14, 90), Size = UDim2.fromOffset(76, 44),
+    rounded(window, 16)
+    local launcher = text("TextButton", root, "MENU", {Name = "OpenCelex",
+        Position = UDim2.fromOffset(14, 16), Size = UDim2.fromOffset(56, 56),
         BackgroundTransparency = 0, BackgroundColor3 = colors.panel,
         TextColor3 = colors.accent, TextXAlignment = Enum.TextXAlignment.Center,
-        TextSize = 17, AutoButtonColor = false, ZIndex = 10})
+        TextSize = 12, AutoButtonColor = false, ZIndex = 10})
     outline(launcher)
-    make("UICorner", launcher, {CornerRadius = UDim.new(0, 12)})
+    rounded(launcher, 13)
     local mobile = type(config.Mobile) == "table" and config.Mobile or {}
     config.Mobile = mobile
     if type(mobile['Show Buttons']) ~= "boolean" then mobile['Show Buttons'] = true end
     if type(mobile['Button Size']) ~= "number" then mobile['Button Size'] = 60 end
     local controller, refreshActions
-    local dock = make("Frame", root, {Name = "QuickActions", BackgroundColor3 = colors.background,
-        BackgroundTransparency = 0.12, BorderSizePixel = 0, ZIndex = 5})
-    make("UICorner", dock, {CornerRadius = UDim.new(0, 16)})
-    outline(dock)
-    local grip = text("TextButton", dock, "CELEX  : :", {Name = "MoveActions",
-        Size = UDim2.new(1, 0, 0, 44), TextSize = 11, TextColor3 = colors.muted,
-        TextXAlignment = Enum.TextXAlignment.Center, Active = true, ZIndex = 6})
-    local actionBody = scroll(dock, "Buttons")
-    actionBody.Position = UDim2.fromOffset(8, 44)
-    actionBody.Size = UDim2.new(1, -16, 1, -52)
-    actionBody.ZIndex = 6
     local actionButtons, busy = {}, {}
     local actionNames = {"Lock", "Assist", "ESP", "Visuals", "Macro", "Noclip", "Sort", "Spike", "360"}
-    local dockX, dockY, dockWidth, dockHeight = 1, 0.35, 148, 188
+    mobile.Buttons = type(mobile.Buttons) == "table" and mobile.Buttons or {}
+    for _, name in ipairs(actionNames) do
+        if type(mobile.Buttons[name]) ~= "boolean" then mobile.Buttons[name] = true end
+    end
     local function actionState(name)
         if controller and controller.GetMobileActionState then return controller:GetMobileActionState(name) end
         return name == "Lock" or name == "ESP" or name == "Visuals", false, false
     end
     for _, name in ipairs(actionNames) do
-        local button = text("TextButton", actionBody, "", {Name = name, BackgroundTransparency = 0,
-            BackgroundColor3 = colors.field, AutoButtonColor = false, ZIndex = 6})
-        make("UICorner", button, {CornerRadius = UDim.new(0, 13)})
+        local button = text("TextButton", root, "", {Name = "Action_" .. name, BackgroundTransparency = 0.06,
+            BackgroundColor3 = colors.field, AutoButtonColor = false, Active = true, ZIndex = 6})
+        local corner = rounded(button, 13)
         local stroke = outline(button)
-        local caption = text("TextLabel", button, name, {Name = "Caption", Size = UDim2.new(1, 0, 0.65, 0),
-            TextXAlignment = Enum.TextXAlignment.Center, TextSize = 13, ZIndex = 7})
-        local status = text("TextLabel", button, "OFF", {Name = "Status", Position = UDim2.fromScale(0, 0.6),
-            Size = UDim2.new(1, 0, 0.3, 0), TextSize = 9, TextColor3 = colors.muted,
+        local gradient = make("UIGradient", button, {Rotation = 90,
+            Color = ColorSequence.new(Color3.fromRGB(30, 34, 43), Color3.fromRGB(12, 14, 19))})
+        button.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+        local caption = text("TextLabel", button, name == "Lock" and "CELEX" or name, {
+            Name = "Caption", Position = UDim2.fromScale(0, name == "Lock" and 0.53 or 0.2),
+            Size = UDim2.new(1, 0, 0.35, 0), Font = Enum.Font.GothamBold,
+            TextXAlignment = Enum.TextXAlignment.Center, TextSize = name == "Lock" and 10 or 12, ZIndex = 7})
+        local logo
+        if name == "Lock" then
+            logo = text("TextLabel", button, "C", {Name = "Logo", Position = UDim2.fromScale(0, 0.02),
+                Size = UDim2.new(1, 0, 0.57, 0), Font = Enum.Font.GothamBlack,
+                TextXAlignment = Enum.TextXAlignment.Center, TextSize = 30, ZIndex = 7})
+        end
+        local dot = make("Frame", button, {Name = "Indicator", AnchorPoint = Vector2.new(1, 0),
+            Position = UDim2.new(1, -8, 0, 8), Size = UDim2.fromOffset(4, 4),
+            BackgroundColor3 = colors.muted, BorderSizePixel = 0, ZIndex = 7})
+        rounded(dot, 2)
+        local status = text("TextLabel", button, "OFF", {Name = "Status", Position = UDim2.fromScale(0, 0.79),
+            Size = UDim2.new(1, 0, 0.16, 0), TextSize = 8, TextColor3 = colors.muted,
             TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 7})
-        actionButtons[name] = {button = button, stroke = stroke, caption = caption, status = status}
+        local entry = {button = button, stroke = stroke, caption = caption, status = status,
+            logo = logo, dot = dot, corner = corner, gradient = gradient}
+        actionButtons[name] = entry
+        connect(button.InputBegan, function(input)
+            if not entry.dragInput and (input.UserInputType == Enum.UserInputType.Touch
+                or input.UserInputType == Enum.UserInputType.MouseButton1) then
+                entry.dragInput, entry.dragStart, entry.dragOrigin = input, input.Position, button.Position
+                entry.dragged = false
+            end
+        end)
         connect(button.Activated, function()
-            if not ui.alive or not controller or busy[name] then return end
+            if entry.dragged then return end
+            if not ui.alive or not controller or busy[name] or not button.Visible then return end
+            if name == "Assist" and config.Universal['Use One Key For Silent & Assist'] then return end
             local _, _, enabled = actionState(name)
             if not enabled then return end
             local waits = name ~= "Macro" and name ~= "Noclip"
@@ -611,7 +639,9 @@ local function CreateCelexUI(config)
                 local ok, message = pcall(controller.ActivateMobile, controller, name)
                 busy[name] = nil
                 if ui.alive then
-                    grip.Text = ok and (message or "CELEX  : :") or "ACTION UNAVAILABLE"
+                    entry.feedback = not ok and "N/A" or message == "UNLOCKED / NO TARGET" and "NO TARGET"
+                        or message == "ACTION UNAVAILABLE" and "N/A" or message
+                    entry.feedbackUntil = os.clock() + 1.2
                     refreshActions()
                 end
             end)
@@ -619,10 +649,11 @@ local function CreateCelexUI(config)
         end)
     end
     local header = make("Frame", window, {Name = "Header", Size = UDim2.new(1, 0, 0, 45),
-        BackgroundTransparency = 1})
+        BackgroundColor3 = colors.panel, BorderSizePixel = 0})
+    rounded(header, 16)
     text("TextLabel", header, "Celex", {Position = UDim2.fromOffset(12, 0),
         Size = UDim2.fromOffset(65, 44), TextSize = 18, TextColor3 = colors.accent})
-    make("Frame", header, {Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 1),
+    make("Frame", header, {Position = UDim2.new(0, 12, 1, -1), Size = UDim2.new(1, -24, 0, 1),
         BackgroundColor3 = colors.accent, BorderSizePixel = 0})
     local close = text("TextButton", header, "X", {Name = "Close", AnchorPoint = Vector2.new(1, 0),
         Position = UDim2.fromScale(1, 0), Size = UDim2.fromOffset(44, 44),
@@ -703,12 +734,14 @@ local function CreateCelexUI(config)
             Position = UDim2.new(0.56, 0, 0.5, -20), BackgroundTransparency = 0,
             BackgroundColor3 = colors.field, ClearTextOnFocus = false,
             TextXAlignment = Enum.TextXAlignment.Center, TextSize = 12})
+        rounded(control, 7)
         if choices[fullPath] then
             control:Destroy()
             control = text("TextButton", row, "", {Name = "Choice", Size = UDim2.new(0.44, 0, 0, 44),
                 Position = UDim2.new(0.56, 0, 0.5, -22), BackgroundTransparency = 0,
                 BackgroundColor3 = colors.field, TextXAlignment = Enum.TextXAlignment.Center,
                 TextWrapped = true, TextSize = 12})
+            rounded(control, 7)
         end
         local function refresh()
             if control:IsA("TextBox") and control:IsFocused() then return end
@@ -769,6 +802,7 @@ local function CreateCelexUI(config)
         local frame = make("Frame", left, {Name = path, BackgroundColor3 = colors.panel,
             BorderSizePixel = 0, AutomaticSize = Enum.AutomaticSize.Y, Size = UDim2.new(1, -2, 0, 0)})
         outline(frame)
+        rounded(frame, 10)
         make("UIPadding", frame, {PaddingTop = UDim.new(0, 9), PaddingBottom = UDim.new(0, 9),
             PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10)})
         list(frame, 2)
@@ -804,6 +838,7 @@ local function CreateCelexUI(config)
                         BackgroundColor3 = colors.field, TextXAlignment = Enum.TextXAlignment.Center,
                         TextSize = 12})
                     buttons[part] = button
+                    rounded(button, 7)
                     connect(button.Activated, function()
                         local selected = table.clone(source[key])
                         local found = table.find(selected, part)
@@ -879,6 +914,7 @@ local function CreateCelexUI(config)
                 BackgroundColor3 = colors.field, TextSize = 13,
                 TextXAlignment = Enum.TextXAlignment.Center})
             navButtons[group] = button
+            rounded(button, 8)
             connect(button.Activated, function() showSection(group) end)
         end
         currentConnections = ui.connections
@@ -895,39 +931,48 @@ local function CreateCelexUI(config)
             Size = UDim2.fromOffset(78, 44), BackgroundColor3 = colors.field,
             TextXAlignment = Enum.TextXAlignment.Center, TextSize = 13})
         tabButtons[name] = button
+        rounded(button, 8)
         connect(button.Activated, function() showTab(name) end)
     end
     refreshActions = function()
         if not ui.alive then return end
-        dock.Visible = mobile['Show Buttons'] and not window.Visible
         local side = math.clamp(tonumber(mobile['Button Size']) or 60, 48, 88)
         local width, height = root.AbsoluteSize.X, root.AbsoluteSize.Y
-        local columns = height < 420 and 4 or 2
-        columns = math.max(1, math.min(columns, math.floor((width - 32) / (side + 8))))
-        local visible = 0
-        for _, name in ipairs(actionNames) do
+        if width <= 0 or height <= 0 then return end
+        local rows = math.max(1, math.min(5, math.floor((height - 76) / (side + 12))))
+        local columns = math.ceil(#actionNames / rows)
+        local availableX, availableY = math.max(0, width - side - 16), math.max(0, height - side - 16)
+        for index, name in ipairs(actionNames) do
             local entry = actionButtons[name]
-            local shown, active, enabled = actionState(name)
-            entry.button.Visible = shown
-            if shown then
-                entry.button.Size = UDim2.fromOffset(side, side)
-                entry.button.Position = UDim2.fromOffset((visible % columns) * (side + 8),
-                    math.floor(visible / columns) * (side + 8))
-                entry.button.BackgroundColor3 = active and Color3.fromRGB(17, 53, 78) or colors.field
-                entry.stroke.Color = active and colors.accent or colors.line
-                entry.caption.TextColor3 = enabled and (active and colors.accent or colors.text) or colors.muted
-                entry.status.Text = busy[name] and "..." or not enabled and "DISABLED" or
-                    (name == "Sort" or name == "Spike" or name == "360") and "TAP" or active and "ON" or "OFF"
-                visible = visible + 1
+            local _, active, enabled = actionState(name)
+            local linked = name == "Assist" and config.Universal['Use One Key For Silent & Assist']
+            enabled = enabled and not linked
+            entry.button.Visible = mobile['Show Buttons'] and mobile.Buttons[name] and not window.Visible
+            entry.button.Size = UDim2.fromOffset(side, side)
+            entry.corner.CornerRadius = UDim.new(0, math.floor(side * 0.22))
+            if entry.position then
+                entry.button.Position = UDim2.fromOffset(8 + entry.position.x * availableX,
+                    8 + entry.position.y * availableY)
+            else
+                -- Separate edge positions are only defaults; every button moves independently.
+                local column, row = math.floor((index - 1) / rows), (index - 1) % rows
+                local x = column == 0 and availableX or column == 1 and 0 or availableX * (column - 1) / (columns - 1)
+                local startY = math.max(80, (height - rows * (side + 12) + 12) / 2)
+                local y = math.clamp(startY + row * (side + 12), 8, 8 + availableY)
+                entry.button.Position = UDim2.fromOffset(8 + x, y)
             end
+            entry.gradient.Color = active and ColorSequence.new(Color3.fromRGB(20, 66, 101), Color3.fromRGB(10, 25, 39))
+                or ColorSequence.new(Color3.fromRGB(30, 34, 43), Color3.fromRGB(12, 14, 19))
+            entry.stroke.Color = active and colors.accent or colors.line
+            entry.stroke.Thickness = active and 1.5 or 1
+            entry.caption.TextColor3 = enabled and (active and colors.accent or colors.text) or colors.muted
+            if entry.logo then entry.logo.TextColor3 = active and colors.accent or colors.text end
+            entry.dot.BackgroundColor3 = active and colors.accent or colors.muted
+            entry.status.TextColor3 = active and colors.accent or colors.muted
+            entry.status.Text = entry.feedback and os.clock() < (entry.feedbackUntil or 0) and entry.feedback
+                or busy[name] and "..." or linked and "LINKED" or not enabled and "DISABLED"
+                or (name == "Sort" or name == "Spike" or name == "360") and "TAP" or active and "ON" or "OFF"
         end
-        dockWidth = math.min(columns, math.max(visible, 1)) * (side + 8) + 8
-        local totalHeight = 44 + math.ceil(visible / columns) * (side + 8)
-        actionBody.CanvasSize = UDim2.fromOffset(0, math.ceil(visible / columns) * (side + 8))
-        dockHeight = math.min(totalHeight, math.max(88, height - 16))
-        dock.Size = UDim2.fromOffset(dockWidth, dockHeight)
-        dock.Position = UDim2.fromOffset(8 + dockX * math.max(0, width - dockWidth - 16),
-            8 + dockY * math.max(0, height - dockHeight - 16))
     end
     function ui:BindActions(value)
         controller = value
@@ -955,8 +1000,8 @@ local function CreateCelexUI(config)
             tabButtons[name].Position = UDim2.fromOffset(78 + (index - 1) * tabWidth, 0)
             tabButtons[name].Size = UDim2.fromOffset(tabWidth, 44)
         end
-        launcher.Position = UDim2.fromOffset(math.clamp(launcher.Position.X.Offset, 0, math.max(0, width - 76)),
-            math.clamp(launcher.Position.Y.Offset, 0, math.max(0, height - 44)))
+        launcher.Position = UDim2.fromOffset(math.clamp(launcher.Position.X.Offset, 0, math.max(0, width - 56)),
+            math.clamp(launcher.Position.Y.Offset, 0, math.max(0, height - 56)))
         arrangeSections()
         refreshActions()
     end
@@ -979,8 +1024,8 @@ local function CreateCelexUI(config)
         if delta.Magnitude > 8 then dragged = true end
         if dragged then
             launcher.Position = UDim2.fromOffset(
-                math.clamp(dragOrigin.X.Offset + delta.X, 0, math.max(0, root.AbsoluteSize.X - 76)),
-                math.clamp(dragOrigin.Y.Offset + delta.Y, 0, math.max(0, root.AbsoluteSize.Y - 44)))
+                math.clamp(dragOrigin.X.Offset + delta.X, 0, math.max(0, root.AbsoluteSize.X - 56)),
+                math.clamp(dragOrigin.Y.Offset + delta.Y, 0, math.max(0, root.AbsoluteSize.Y - 56)))
         end
     end)
     connect(UserInputService.InputEnded, function(input)
@@ -994,24 +1039,30 @@ local function CreateCelexUI(config)
         if not dragged and not suppressClick then toggle() end
         dragged = false
     end)
-    local dockDrag, dockStart, dockOrigin
-    connect(grip.InputBegan, function(input)
-        if not dockDrag and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1) then
-            dockDrag, dockStart, dockOrigin = input, input.Position, dock.Position
-        end
-    end)
     connect(UserInputService.InputChanged, function(input)
-        if not dockDrag then return end
-        if input ~= dockDrag and not (dockDrag.UserInputType == Enum.UserInputType.MouseButton1
-            and input.UserInputType == Enum.UserInputType.MouseMovement) then return end
-        local delta = input.Position - dockStart
-        local availableX = math.max(0, root.AbsoluteSize.X - dockWidth - 16)
-        local availableY = math.max(0, root.AbsoluteSize.Y - dockHeight - 16)
-        dockX = availableX > 0 and math.clamp((dockOrigin.X.Offset + delta.X - 8) / availableX, 0, 1) or 0
-        dockY = availableY > 0 and math.clamp((dockOrigin.Y.Offset + delta.Y - 8) / availableY, 0, 1) or 0
+        for _, entry in pairs(actionButtons) do
+            if entry.dragInput and (input == entry.dragInput or (entry.dragInput.UserInputType == Enum.UserInputType.MouseButton1
+                and input.UserInputType == Enum.UserInputType.MouseMovement)) then
+                local delta = input.Position - entry.dragStart
+                if delta.Magnitude > 10 then entry.dragged = true end
+                if entry.dragged then
+                    local side = entry.button.Size.X.Offset
+                    local availableX = math.max(0, root.AbsoluteSize.X - side - 16)
+                    local availableY = math.max(0, root.AbsoluteSize.Y - side - 16)
+                    entry.position = {
+                        x = availableX > 0 and math.clamp((entry.dragOrigin.X.Offset + delta.X - 8) / availableX, 0, 1) or 0,
+                        y = availableY > 0 and math.clamp((entry.dragOrigin.Y.Offset + delta.Y - 8) / availableY, 0, 1) or 0,
+                    }
+                end
+            end
+        end
         refreshActions()
     end)
-    connect(UserInputService.InputEnded, function(input) if input == dockDrag then dockDrag = nil end end)
+    connect(UserInputService.InputEnded, function(input)
+        for _, entry in pairs(actionButtons) do
+            if input == entry.dragInput then entry.dragInput = nil end
+        end
+    end)
     connect(close.Activated, function() window.Visible = false; refreshActions() end)
     connect(UserInputService.InputBegan, function(input, processed)
         if not processed and not UserInputService:GetFocusedTextBox() and input.KeyCode == Enum.KeyCode.RightShift then toggle() end
