@@ -18,13 +18,17 @@ const inputStart = source.indexOf('            function Celex:InputLoop(textbox,
 const inputEnd = source.indexOf('\n        end)()', inputStart);
 if ([actionsStart, actionsEnd, inputStart, inputEnd].some(index => index < 0)) throw new Error('Action source markers missing');
 const actions = source.slice(actionsStart, actionsEnd) + '\n' + source.slice(inputStart, inputEnd);
+const speedStart = source.indexOf('function Celex:RestoreSpeed()');
+const speedEnd = source.indexOf('function Celex:GetScreenBounds(', speedStart);
+if (speedStart < 0 || speedEnd < 0) throw new Error('Speed source markers missing');
+const speed = source.slice(speedStart, speedEnd);
 const spec = fs.readFileSync(path.join(root, 'tests', 'ui.spec.luau'), 'utf8');
 const [mocks, tests] = spec.split('-- INSERT IMPLEMENTATION HERE');
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'celex-ui-'));
 try {
   fs.writeFileSync(path.join(temp, 'spec.luau'), mocks + '\n' + config +
     '\nlocal environment = {Celex = Settings}\nlocal function getgenv() return environment end\n' +
-    source.slice(uiStart, uiEnd) + '\n' + actions + '\n' + tests);
+    source.slice(uiStart, uiEnd) + '\n' + actions + '\n' + speed + '\n' + tests);
   const result = spawnSync(process.argv[2] || 'luau', ['spec.luau'], { cwd: temp, encoding: 'utf8' });
   if (result.error) throw result.error;
   process.stdout.write(result.stdout);

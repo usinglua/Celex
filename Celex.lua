@@ -1,4 +1,10 @@
 --// Load
+local previousConfig = getgenv().Celex
+local previousRuntime = getgenv().CelexRuntime
+if type(previousRuntime) == "table" and type(previousRuntime.Unload) == "function" then
+    pcall(previousRuntime.Unload, previousRuntime)
+    getgenv().Celex = previousConfig
+end
 if not LPH_OBFUSCATED then
     LPH_NO_VIRTUALIZE = function(f) return f end
     LPH_JIT_MAX = function(f) return f end
@@ -21,8 +27,13 @@ local Settings, Celex, Luas, Visuals, Math, Color, GunsTable, ModPowers = {
         ['Buttons'] = {
             ['Lock'] = true, ['Assist'] = true, ['ESP'] = true,
             ['Visuals'] = true, ['Macro'] = true, ['Noclip'] = true,
-            ['Sort'] = true, ['Spike'] = true, ['360'] = true,
+            ['Sort'] = true, ['Spike'] = true, ['360'] = true, ['Speed'] = true,
         },
+    },
+
+    Speed = {
+        ['Enabled'] = false,
+        ['Value'] = 32,
     },
 
     Universal = {
@@ -67,7 +78,7 @@ local Settings, Celex, Luas, Visuals, Math, Color, GunsTable, ModPowers = {
         ['Airshot HitChance'] = 100,
 
         ['HitParts'] = {"Head", "Torso", "Arms", "Legs"}, -- Head, Torso, Arms, Legs
-        ['HitPartType'] = "EEEw", -- "Nearest Part", "Nearest Point"
+        ['HitPartType'] = "Nearest Part", -- "Nearest Part", "Nearest Point"
 
         ['Visualizer'] = true,
         ['Visualizer_DOT'] = {
@@ -503,6 +514,17 @@ do
     if not getgenv().Celex then
         getgenv().Celex = Settings
     end
+    local function fillMissing(destination, defaults)
+        for key, value in pairs(defaults) do
+            if destination[key] == nil then
+                destination[key] = type(value) == "table" and table.clone(value) or value
+            elseif type(value) == "table" and type(destination[key]) == "table" and #value == 0 then
+                fillMissing(destination[key], value)
+            end
+        end
+    end
+    fillMissing(getgenv().Celex, Settings)
+    if getgenv().Celex.Silent.HitPartType == "EEEw" then getgenv().Celex.Silent.HitPartType = "Nearest Part" end
 end
 -- CELEX MOBILE UI BEGIN
 -- The settings table is the schema: every existing leaf gets an editor.
@@ -583,7 +605,7 @@ local function CreateCelexUI(config)
     if type(mobile['Button Size']) ~= "number" then mobile['Button Size'] = 60 end
     local controller, refreshActions
     local actionButtons, busy = {}, {}
-    local actionNames = {"Lock", "Assist", "ESP", "Visuals", "Macro", "Noclip", "Sort", "Spike", "360"}
+    local actionNames = {"Lock", "Speed", "Assist", "ESP", "Visuals", "Macro", "Noclip", "Sort", "Spike", "360"}
     mobile.Buttons = type(mobile.Buttons) == "table" and mobile.Buttons or {}
     for _, name in ipairs(actionNames) do
         if type(mobile.Buttons[name]) ~= "boolean" then mobile.Buttons[name] = true end
@@ -675,7 +697,7 @@ local function CreateCelexUI(config)
     local groups = {
         Aimbot = {"Silent", "Assist", "Universal", "Checks"},
         Visuals = {"ESP", "FOV_Settings"},
-        Misc = {"Mobile", "Misc", "Macro", "Sorting", "FakeSpike", "Safety", "Preload"},
+        Misc = {"Speed", "Mobile", "Misc", "Macro", "Sorting", "FakeSpike", "Safety", "Preload"},
     }
     local names = {FOV_Settings = "FOV", FakeSpike = "Fake Spike"}
     local choices = {
@@ -712,7 +734,7 @@ local function CreateCelexUI(config)
         local row = make("Frame", parent, {Name = key, Size = UDim2.new(1, 0, 0, 48),
             BackgroundTransparency = 1})
         local caption = captionOverride or key
-        if path == "Preload" or fullPath == "Misc/FPS Boost" or fullPath == "Safety/Leave On Staff Join" then
+        if path == "Preload" or fullPath == "Safety/Leave On Staff Join" then
             caption = caption .. " [startup]"
         end
         local label = text("TextLabel", row, caption, {Size = UDim2.new(0.56, -8, 1, 0),
@@ -769,6 +791,7 @@ local function CreateCelexUI(config)
                     if valid and not (path == "Universal/Cursor Offset") then valid = parsed >= 0 end
                     if valid and key:lower():find("chance") then valid = parsed <= 100 end
                     if valid and fullPath == "Mobile/Button Size" then valid = parsed >= 48 and parsed <= 88 end
+                    if valid and fullPath == "Speed/Value" then valid = parsed >= 1 and parsed <= 200 end
                     if valid and path == "Universal/Memory Spoofer" then
                         valid = parsed % 1 == 0 and (key == "MinimumRange" and parsed <= source.MaxRange
                             or key == "MaxRange" and parsed >= source.MinimumRange)
@@ -1148,18 +1171,8 @@ do
             return (Clamped ~= String and (Clamped == "" and "" or Clamped:sub(0, #Clamped - 1) .. " ...") or Clamped)
         end
         --
-        function Celex:TableToString(Table)
-            if #Table > 1 then
-                local Text = ""
-                --
-                for Index, Value in pairs(Table) do
-                    Text = Text .. Value .. "\n"
-                end
-                --
-                return Text:sub(0, #Text - 1)
-            else
-                return Table[1]
-            end
+        function Celex:TableToString(values)
+            return table.concat(values, "\n")
         end
         --
         function Celex:ThreadFunction(Func, ...)
@@ -1186,7 +1199,11 @@ do
         --
         function Celex:Unload()
             CelexUI:Destroy()
+            RunService:UnbindFromRenderStep("CelexRender")
             Celex.Locals.Unloaded = true
+            Celex:RestoreSpeed()
+            Celex:RestoreFPSBoost()
+            if Celex.Locals.SpinStop then Celex.Locals.SpinStop() end
             if Celex.Locals.MobileSpike then Network.IncomingReplicationLag = 0 end
             Celex.Locals.Macro = false
             Celex.Locals.Noclip_Macro = false
@@ -1196,6 +1213,7 @@ do
             end
             
             Visuals:Unload()
+            if getgenv().CelexRuntime == Celex then getgenv().CelexRuntime = nil end
             getgenv().Celex = nil;
         end
         --
@@ -1276,78 +1294,6 @@ do
                     player:Kick("Failed to connect to the Game. (ID = 17: Connection attempt failed.)")
                 end
             end
-        end
-        --
-        function Celex:SortInventory()
-            if Celex.Locals.Sorting then
-                return
-            end
-
-            Celex.Locals.Sorting = true
-            local ToSort = {
-                [1] = getgenv().Celex['Sorting']["Slot 1"],
-                [2] = getgenv().Celex['Sorting']["Slot 2"],
-                [3] = getgenv().Celex['Sorting']["Slot 3"],
-                [4] = getgenv().Celex['Sorting']["Slot 4"],
-                [5] = getgenv().Celex['Sorting']["Slot 5"],
-                [6] = getgenv().Celex['Sorting']["Slot 6"],
-                [7] = getgenv().Celex['Sorting']["Slot 7"],
-                [8] = getgenv().Celex['Sorting']["Slot 8"],
-                [9] = getgenv().Celex['Sorting']["Slot 9"],
-                [0] = getgenv().Celex['Sorting']["Slot 0"],
-            }
-
-            local temp = {}  -- Table for items in ToSort
-            local extraItems = {}  -- Table for extra items
-            
-            -- // Parent found items to the "FoundItems" folder and store them in the temp table
-            for Index, Value in pairs(ToSort) do
-                local foundItem = nil
-                for _, item in pairs(Client.Backpack:GetChildren()) do
-                    if item.Name == Value then
-                        foundItem = item
-                        break
-                    end
-                end
-                temp[Index] = foundItem
-                if foundItem then
-                    foundItem.Parent = game
-                else
-                    temp[Index] = Instance.new("Tool")
-                    temp[Index].Name = "VoidTool"
-                    temp[Index].Parent = game
-                end
-            end
-            
-            -- // Parent other items to the "ExtraItems" folder and store them in the extraItems table
-            for _, item in pairs(Client.Backpack:GetChildren()) do
-                if not table.find(ToSort, item.Name) then
-                    item.Parent = game
-                    table.insert(extraItems, item)
-                end
-            end
-            
-            -- // Parent the found items back into the backpack in the order of the table
-            for Index, Value in pairs(temp) do
-                if Value then
-                    Value.Parent = Client.Backpack
-                end
-            end
-            
-            -- // Parent the extra items back into the backpack
-            for _, item in pairs(extraItems) do
-                item.Parent = Client.Backpack
-            end
-            
-            for _, item in pairs(Client.Backpack:GetChildren()) do
-                if item:IsA("Tool") and item.Name == "VoidTool" then
-                    item:Destroy()
-                end
-            end
-            
-            temp = {}
-            extraItems = {}
-            Celex.Locals.Sorting = false
         end
         --
         function Celex:TargetInAir(Object, RootPart)
@@ -1642,6 +1588,9 @@ do
         end
         --
         function Celex:GetArmor(Player, Object, Humanoid)
+            local bodyEffects = Object and Object:FindFirstChild("BodyEffects")
+            local armor = bodyEffects and bodyEffects:FindFirstChild("Armor")
+            if armor and tonumber(armor.Value) then return Clamp(tonumber(armor.Value), 0, 200), 200 end
             if Player then
                 local dataFolder = Player:FindFirstChild("DataFolder")
                 if dataFolder then
@@ -1683,21 +1632,21 @@ do
                                 Tick = tick()
                             },
                             Renders = {
-                                Flags = Drawingnew("Text"),
-                                Weapon = Drawingnew("Text"),
-                                Distance = Drawingnew("Text"),
-                                HealthBarOutline = Drawingnew("Square"),
-                                HealthBarInline = Drawingnew("Square"),
-                                HealthBarValue = Drawingnew("Text"),
-    
-                                ArmorBarOutline = Drawingnew("Square"),
-                                ArmorBarInline = Drawingnew("Square"),
-                                ArmorBarValue = Drawingnew("Text"),
+                                Flags = self:NewESPVisual("Text"),
+                                Weapon = self:NewESPVisual("Text"),
+                                Distance = self:NewESPVisual("Text"),
+                                HealthBarOutline = self:NewESPVisual("Square"),
+                                HealthBarInline = self:NewESPVisual("Square"),
+                                HealthBarValue = self:NewESPVisual("Text"),
+
+                                ArmorBarOutline = self:NewESPVisual("Square"),
+                                ArmorBarInline = self:NewESPVisual("Square"),
+                                ArmorBarValue = self:NewESPVisual("Text"),
                                 
-                                BoxFill = Drawingnew("Square"),
-                                BoxOutline = Drawingnew("Square"),
-                                BoxInline = Drawingnew("Square"),
-                                Name = Drawingnew("Text"),
+                                BoxFill = self:NewESPVisual("Square"),
+                                BoxOutline = self:NewESPVisual("Square"),
+                                BoxInline = self:NewESPVisual("Square"),
+                                Name = self:NewESPVisual("Text"),
                             }
                         }, {
                             __index = Visuals.Base
@@ -1820,6 +1769,7 @@ do
                         Self.Info.Health = nil
                         Self.Info.MaxHealth = nil
                         Self.Info.BoundingBox = nil
+                        Self.Info.ScreenPosition, Self.Info.ScreenSize = nil, nil
                     end
                 end
             end
@@ -1831,9 +1781,10 @@ do
                     local Renders = rawget(Self, "Renders")
                     local Player = rawget(Self, "Player")
                     local Info = rawget(Self, "Info")
-                    local Parent = Player.Parent
+                    local Parent = Player and Player.Parent
+                    if Celex.Locals.HideVisuals then return Self:Opacity(false) end
 
-                    if Player and Player ~= Client and Parent and Parent ~= nil or (Info.RootPartCFrame and Info.Health and Info.MaxHealth) then
+                    if Player and Player ~= Client and Parent then
                         if getgenv().Celex["ESP"]["Main"].Enabled then
                             local Object, Humanoid, RootPart = Celex:GetObject(Player)
                             local BodyParts = (RootPart and Celex:GetBodyParts(Object, RootPart, true))
@@ -1843,11 +1794,11 @@ do
                                 local Health, MaxHealth = Celex:GetHealth(Player, Object, Humanoid)
                                 local Armor, MaxArmor = Celex:GetArmor(Player, Object, Humanoid)
                                 --
-                                if (getgenv().Celex["Checks"]['ESP'].Alive and not Celex:ClientAlive(Player, Character, Humanoid)) or (getgenv().Celex["Checks"]['ESP'].Forcefield and Object:FindFirstChildOfClass("ForceField")) or (getgenv().Celex["Checks"]['ESP'].Visible and (BodyParts.Head and BodyParts.Head.Transparency == 1)) then
+                                if (getgenv().Celex["Checks"]['ESP'].Alive and not Celex:ClientAlive(Player, Object, Humanoid)) or (getgenv().Celex["Checks"]['ESP'].Forcefield and Object:FindFirstChildOfClass("ForceField")) or (getgenv().Celex["Checks"]['ESP'].Visible and (BodyParts.Head and BodyParts.Head.Transparency == 1)) then
                                     Info.Pass = false
                                 else
                                     local Vector5, OnScreen5 = Workspace.CurrentCamera:WorldToViewportPoint(RootPart.CFrame.Position)
-                                    Visible = OnScreen5 and (RootPart ~= nil and Celex:RayCast(RootPart, Workspace.CurrentCamera.CFrame.Position, {Celex:GetCharacter(Client), Workspace:FindFirstChild("Ignored")}))
+                                    local Visible = OnScreen5 and (RootPart ~= nil and Celex:RayCast(RootPart, Workspace.CurrentCamera.CFrame.Position, {Celex:GetCharacter(Client), Workspace:FindFirstChild("Ignored")}))
                                     --
                                     if (getgenv().Celex["Checks"]['ESP'].Wall and not Visible) then
                                         Info.Pass = false
@@ -1873,10 +1824,10 @@ do
                             else
                                 local FadeOut = getgenv().Celex["ESP"]["Settings"].EspFadeOut
                                 local FadeTime = FadeOut / 1000
-                                local Value = Info.Tick - tick()
+                                local Value = tick() - Info.Tick
                                 --
-                                if not FadeOut == 0 and Value <= FadeTime then
-                                    TransparencyMultplier = Clamp((Value + FadeTime) * 1 / FadeTime, 0, 1)
+                                if FadeOut > 0 and Value < FadeTime then
+                                    TransparencyMultplier = Clamp(1 - Value / FadeTime, 0, 1)
                                 else
                                     Info.RootPartCFrame = nil
                                     Info.Health = nil
@@ -1887,7 +1838,7 @@ do
                                 end
                             end
                             --
-                            if Info.RootPartCFrame and Info.Health and Info.MaxHealth then
+                            if Info.RootPartCFrame and Info.Health and Info.MaxHealth and Info.MaxHealth > 0 then
                                 local Override = nil
                                 local Orhue, Orsaturation, Orvalue = (Override or Color3.new()):ToHSV()
                                 --
@@ -1900,29 +1851,21 @@ do
                                 local BoxSize
                                 local BoxPosition 
                                 --
-                                if OnScreen then
+                                if OnScreen or Info.Pass then
                                     local MaxDistance = 2501
                                     --
                                     if Magnitude <= MaxDistance then
-                                        local BoundingBox = (Info.Pass and {Celex:GetBoundingBox(BodyParts, RootPart)} or Info.BoundingBox)
-                                        local Width = (Workspace.CurrentCamera.CFrame - Workspace.CurrentCamera.CFrame.Position) * Vector3.new((Clamp(BoundingBox[2].X, 1, 10) + 0.5) / 2, 0, 0)
-                                        local Height = (Workspace.CurrentCamera.CFrame - Workspace.CurrentCamera.CFrame.Position) * Vector3.new(0, (Clamp(BoundingBox[2].Y, 1, 10) + 0.5) / 2, 0)
-                                        --
                                         if Info.Pass then
-                                            Info.BoundingBox = BoundingBox
+                                            BoxPosition, BoxSize = Celex:GetScreenBounds(BodyParts)
+                                            Info.ScreenPosition, Info.ScreenSize = BoxPosition, BoxSize
+                                        else
+                                            BoxPosition, BoxSize = Info.ScreenPosition, Info.ScreenSize
                                         end
-                                        --
-                                        local Middle = Workspace.CurrentCamera:WorldToViewportPoint(BoundingBox[1].Position)
-                                        Width = Abs(Workspace.CurrentCamera:WorldToViewportPoint(BoundingBox[1].Position + Width).X - Workspace.CurrentCamera:WorldToViewportPoint(BoundingBox[1].Position - Width).X)
-                                        Height = Abs(Workspace.CurrentCamera:WorldToViewportPoint(BoundingBox[1].Position + Height).Y - Workspace.CurrentCamera:WorldToViewportPoint(BoundingBox[1].Position - Height).Y)
-                                        --
-                                        BoxSize = Math:RoundVector(Vector2.new(Width, Height))
-                                        BoxPosition = Math:RoundVector(Vector2.new(Middle.X, Middle.Y) - (BoxSize / 2))
-                                        --
+                                        if not BoxPosition or not BoxSize then return Self:Opacity(false) end
                                         do -- Box
                                             if getgenv().Celex["ESP"]["Main"].Box.Enabled then
-                                                local BoxColor1, BoxTransparency1 = Override or getgenv().Celex["ESP"]["Main"].Box.BoxColor, (1 - 0 * TransparencyMultplier)
-                                                local BoxColor2, BoxTransparency2 = Override or getgenv().Celex["ESP"]["Main"].Box.BoxFillColor, (1 - 0.5 * TransparencyMultplier)
+                                                local BoxColor1, BoxTransparency1 = Override or getgenv().Celex["ESP"]["Main"].Box.BoxColor, TransparencyMultplier
+                                                local BoxColor2, BoxTransparency2 = Override or getgenv().Celex["ESP"]["Main"].Box.BoxFillColor, (0.5 * TransparencyMultplier)
                                                 -- Inline
                                                 SetRenderProperty(Renders.BoxInline, "Size", BoxSize)
                                                 SetRenderProperty(Renders.BoxInline, "Position", BoxPosition)
@@ -2302,9 +2245,8 @@ do
                 remove(TargetDot)
                 remove(TargetLine)
     
-                for Index, Value in pairs(Visuals.Bases) do
-                    remove(Value)
-                end
+                for _, value in pairs(table.clone(Visuals.Bases)) do remove(value) end
+                if Visuals.ESPGui then Visuals.ESPGui:Destroy(); Visuals.ESPGui = nil end
             end 
         end)()
     end
@@ -2353,7 +2295,7 @@ do
                             if (getgenv().Celex["Checks"]["Global"]["Knocked"] and Celex.Knocked(Object)) then continue end
                         
                             local Parts = Celex:GetBodyParts(Object, RootPart, true, HitPart)
-                            local Head = Parts["Head"]
+                            local Head = Parts["Head"] or select(2, next(Parts))
     
                             if Head then
                                 local Position, Visible = Celex:ViewportPoint(RootPart.Position)
@@ -2371,13 +2313,13 @@ do
                 return Target
             end
     
-            function Celex:GetClosestPartToTarget(Target)
+            function Celex:GetClosestPartToTarget(Target, Mode)
                 local Object, Humanoid, RootPart = Celex:GetObject(Target);
                 local ClosestPartToTarget, ClosestDistance = nil, math.huge 
                 local MouseLocation = Celex:MousePosition();
     
                 if Object and RootPart then
-                    for Index, Value in pairs(Object:GetChildren()) do
+                    for Index, Value in ipairs(Celex:GetBodyParts(Object, RootPart, false, getgenv().Celex[Mode or "Silent"].HitParts)) do
                         if Value:IsA("BasePart") then
                             local Vector, OnScreen = Celex:ViewportPoint(Value.Position)
                             if OnScreen then
@@ -2396,20 +2338,16 @@ do
             end
     
             function Celex:GetClosestPoint(Part)
-                local mouseray = Client:GetMouse().UnitRay
-                mouseray = mouseray.Origin + (mouseray.Direction * (Part.Position - mouseray.Origin).Magnitude)
-                local point = (mouseray.Y >= (Part.Position - Part.Size / 2).Y and mouseray.Y <= (Part.Position + Part.Size / 2).Y) and (Part.Position + Vector3.new(0, -Part.Position.Y + mouseray.Y, 0)) or Part.Position
-                local check = RaycastParams.new()
-                check.FilterType = Enum.RaycastFilterType.Whitelist
-                check.FilterDescendantsInstances = {Part}
-                local ray = Workspace:Raycast(mouseray, (point - mouseray), check)
-                if ray then
-                    return ray.Position
-                else
-                    return Client:GetMouse().Hit.Position
-                end
+                local camera = Workspace.CurrentCamera
+                local cursor = Celex:MousePosition()
+                local ray = camera:ViewportPointToRay(cursor.X, cursor.Y)
+                local distance = (Part.Position-ray.Origin).Magnitude
+                local localPoint = Part.CFrame:PointToObjectSpace(ray.Origin+ray.Direction*distance)
+                local half = Part.Size/2
+                return Part.CFrame:PointToWorldSpace(Vector3.new(
+                    Clamp(localPoint.X,-half.X,half.X), Clamp(localPoint.Y,-half.Y,half.Y), Clamp(localPoint.Z,-half.Z,half.Z)))
             end
-    
+
             function Celex:GetHitPosition(Mode)
                 local Target;
     
@@ -2434,22 +2372,22 @@ do
                     if Mode == "Silent" then
                         local hitPartType = getgenv().Celex[Mode]["HitPartType"]; 
                         if hitPartType == "Nearest Part" then
-                            local closestPart = Celex:GetClosestPartToTarget(Target);
+                            local closestPart = Celex:GetClosestPartToTarget(Target, Mode);
                             if closestPart then
                                 Hit = closestPart.Position;
                             end
                         elseif hitPartType == "Nearest Point" then
-                            local closestPart = Celex:GetClosestPartToTarget(Target);
+                            local closestPart = Celex:GetClosestPartToTarget(Target, Mode);
                             if closestPart then
                                 Hit = Celex:GetClosestPoint(closestPart);
                             end
-                        elseif hitPartType == "Head" or "head" then
-                            Hit = Object:FindFirstChild('Head').Position;
+                        elseif hitPartType == "Head" or hitPartType == "head" then
+                            Hit = (Object:FindFirstChild("Head") or RootPart).Position;
                         else
                             Hit = RootPart.Position;
                         end
                     else
-                        Hit = Object:FindFirstChild('Head').Position;
+                        Hit = (Celex:GetClosestPartToTarget(Target, Mode) or RootPart).Position;
                     end
      
                     if not UsePrediction then
@@ -2487,9 +2425,10 @@ do
                 end
     
                 if getgenv().Celex["Assist"]["Disable When Reloading"] then
-                    local bodyEffects = Client.Character:FindFirstChild("BodyEffects");
+                    local bodyEffects = Client.Character and Client.Character:FindFirstChild("BodyEffects");
                     if bodyEffects then
-                        local reload = bodyEffects:FindFirstChild("Reload").Value;
+                        local reloadFlag = bodyEffects:FindFirstChild("Reload");
+                        local reload = reloadFlag and reloadFlag.Value;
                         if reload then
                             return
                         end
@@ -2502,7 +2441,7 @@ do
                     local EasingStyle = getgenv().Celex["Assist"].EasingStyle;
                     local MouseLocation = Celex:MousePosition();
         
-                    if (getgenv().Celex["Checks"]["Assist"]["Team"] and Celex:TeamCheck(Client, CurrentTarget)) then 
+                    if (getgenv().Celex["Checks"]["Assist"]["Team"] and not Celex:TeamCheck(Client, CurrentTarget)) then
                         return 
                     end
     
@@ -2556,7 +2495,7 @@ do
                                 Workspace.CurrentCamera.CFrame = Workspace.CurrentCamera.CFrame:Lerp(Main, 1, Enum.EasingStyle[EasingStyle], Enum.EasingDirection.InOut, Enum.EasingStyle[EasingStyle], Enum.EasingDirection.Out)
                             elseif getgenv().Celex["Assist"]["Shake"].Enabled then
                                 Main = CFrame.new(Workspace.CurrentCamera.CFrame.p, HitPosition + getShake());
-                                Workspace.CurrentCamera.CFrame = Workspace.CurrentCamera.CFrame:Lerp(MainJitter, getSmoothing(), Enum.EasingStyle[EasingStyle], Enum.EasingDirection.InOut, Enum.EasingStyle[EasingStyle], Enum.EasingDirection.Out)
+                                Workspace.CurrentCamera.CFrame = Workspace.CurrentCamera.CFrame:Lerp(Main, getSmoothing(), Enum.EasingStyle[EasingStyle], Enum.EasingDirection.InOut, Enum.EasingStyle[EasingStyle], Enum.EasingDirection.Out)
                             else
                                 Main = CFrame.new(Workspace.CurrentCamera.CFrame.p, HitPosition);
                                 Workspace.CurrentCamera.CFrame = Workspace.CurrentCamera.CFrame:Lerp(Main, getSmoothing(), Enum.EasingStyle[EasingStyle], Enum.EasingDirection.InOut, Enum.EasingStyle[EasingStyle], Enum.EasingDirection.Out)
@@ -2582,55 +2521,38 @@ do
             --
             function Celex:CharacterEvent(Character)
                 if not Character then return end
-                local part = Character:FindFirstChild("HumanoidRootPart") or Character:FindFirstChildWhichIsA("BasePart")
-                if not part then return end
-            
-                local deltaTimeElapsed, previousTick = 0, 0
-                local connect = Celex.Resolver.Connect[Character.Name]
-                if connect then
-                    connect:Disconnect()
-                    Celex.Resolver.Connect[Character.Name] = nil
-                    Celex.Resolver.Previous[Character.Name] = nil
-                    Celex.Resolver.Velocities[Character.Name] = Vector3.new()
-                end
-            
-                Celex:ThreadFunction(function()
-                    connect = RunService.Heartbeat:Connect(function()
-                        local addingDeltaTime = RunService.Heartbeat:Wait()
-                        deltaTimeElapsed = deltaTimeElapsed + addingDeltaTime
-                        if deltaTimeElapsed >= 0.03 then
-                            deltaTimeElapsed = 0
-                            local deltaTime = tick() - previousTick
-                            previousTick = tick()
-                            local rootPart = Character:FindFirstChild("HumanoidRootPart") or Character:FindFirstChildWhichIsA("BasePart")
-                            if rootPart then
-                                local currentPosition = rootPart.Position
-                                local previousPosition = Celex.Resolver.Previous[Character.Name]
-                                if previousPosition then
-                                    Celex.Resolver.Velocities[Character.Name] = (currentPosition - previousPosition) / deltaTime
-                                end
-                                Celex.Resolver.Previous[Character.Name] = currentPosition
-                            end
-                        end
-                    end)
-            
-                    Celex.Resolver.Connect[Character.Name] = connect
+                local name = Character.Name
+                local old = Celex.Resolver.Connect[name]
+                if old then old:Disconnect() end
+                Celex.Resolver.Previous[name], Celex.Resolver.Velocities[name] = nil, Vector3.new()
+                local elapsed = 0
+                Celex.Resolver.Connect[name] = Celex:ImportConnection(RunService.Heartbeat, function(deltaTime)
+                    if not Character.Parent then
+                        local connection = Celex.Resolver.Connect[name]
+                        if connection then connection:Disconnect() end
+                        Celex.Resolver.Connect[name] = nil
+                        return
+                    end
+                    elapsed = elapsed + deltaTime
+                    if elapsed < 0.03 then return end
+                    local root = Character:FindFirstChild("HumanoidRootPart")
+                    if root then
+                        local last = Celex.Resolver.Previous[name]
+                        Celex.Resolver.Velocities[name] = last and (root.Position-last)/elapsed or root.AssemblyLinearVelocity
+                        Celex.Resolver.Previous[name] = root.Position
+                    end
+                    elapsed = 0
                 end)
             end
             --
             function Celex:IsUsingAntiAim(Player)
-                if getgenv().Celex["Universal"].Resolver.Enabled and (not getgenv().Celex["Universal"].Resolver["Always On"]) then
-                    return true
-                elseif Player and Player.Character then
-                    local part = Player.Character:FindFirstChildWhichIsA("BasePart")
-                    local velocity = Celex.Resolver.Velocities[Player.Name]
-                    if part and velocity then
-                        local difference = (-velocity - part.Velocity).Magnitude
-                        return Abs(difference) > 50;
-                    end
-                end
-                return false
-            end     
+                local config = getgenv().Celex.Universal.Resolver
+                if not config.Enabled then return false end
+                if config['Always On'] then return true end
+                local part = Player and Player.Character and Player.Character:FindFirstChild("HumanoidRootPart")
+                local measured = Player and Celex.Resolver.Velocities[Player.Name]
+                return part ~= nil and measured ~= nil and (measured-part.AssemblyLinearVelocity).Magnitude > 50
+            end
             --
             function Celex:GetVelocity(Player)
                 local Object, Humanoid, RootPart = Celex:GetObject(Player);
@@ -2648,9 +2570,9 @@ do
             end
             --
             function Celex:CreateConnectionTool(Tool)
-                wait(0.3)
+                if Celex.Locals.Unloaded or not Tool.Parent then return end
                 Celex:DisconnectPreviousToolConnections()
-                Celex.Connections["Tool"] = Celex:ImportConnection(Tool.Activated, function()
+                Celex.Connections["Tool"] = Tool.Activated:Connect(function()
                     if (getgenv().Celex['Silent'].Type ~= 'Safe') then return end
                     if not (getgenv().Celex["Silent"].Enabled) then return end
     
@@ -2661,22 +2583,22 @@ do
                     end
     
                     if getgenv().Celex["Silent"].Mode ~= "Target" then 
-                        Celex.Locals.SilentAim_Targ = Celex.Locals.SilentAim_Targ and nil or Celex:GetClosestTarget(getgenv().Celex["Silent"]["HitParts"], "Silent")
+                        Celex.Locals.SilentAim_Targ = Celex:GetClosestTarget(getgenv().Celex["Silent"], "Silent")
                     end
     
                     if Celex.Locals.SilentAim_Targ and Celex.Locals.SilentAim_Targ.Character then
                         local HitPosition, CurrentTarget = Celex:GetHitPosition("Silent")
     
                         if HitPosition and CurrentTarget then
-                            if (getgenv().Celex["Checks"]["Silent"]["Team"] and Celex:TeamCheck(Client, CurrentTarget)) then 
+                            if (getgenv().Celex["Checks"]["Silent"]["Team"] and not Celex:TeamCheck(Client, CurrentTarget)) then
                                 return 
                             end
 
-                            if (getgenv().Celex["Checks"]["Assist"]["Friend"] and Celex:CheckFriend(CurrentTarget)) then
+                            if (getgenv().Celex["Checks"]["Silent"]["Friend"] and Celex:CheckFriend(CurrentTarget)) then
                                 return
                             end
             
-                            if (getgenv().Celex["Checks"]["Assist"]["Crew"] and Celex:CheckCrew(CurrentTarget)) then
+                            if (getgenv().Celex["Checks"]["Silent"]["Crew"] and Celex:CheckCrew(CurrentTarget)) then
                                 return
                             end
         
@@ -2745,81 +2667,28 @@ do
                 end)
             end
             --
-            function Celex:CharacterAddedEvent(Character)  
-                Celex:ImportConnection(Character.DescendantAdded, function(Descendant)
-                    if Descendant:IsA("Tool") and Descendant:FindFirstChildWhichIsA("Script") then
-                        local WeaponSettings = {
-                            ['Double-Barrel SG'] = {
-                                ['SILENT_FOV'] = getgenv().Celex["Misc"]["Gun Settings"]['Double-Barrel SG']['Silent FOV'],
-                                ['ASSIST_FOV'] = getgenv().Celex["Misc"]["Gun Settings"]['Double-Barrel SG']['Assist FOV'],
-                                ['HIT_CHANCE'] = getgenv().Celex["Misc"]["Gun Settings"]['Double-Barrel SG']['Hit Chance'],
-                                ['PRED_X'] = getgenv().Celex["Misc"]["Gun Settings"]['Double-Barrel SG']['Prediction Horizontal'],
-                                ['PRED_Y'] = getgenv().Celex["Misc"]["Gun Settings"]['Double-Barrel SG']['Prediction Vertical'],
-                                ['SMOOTHING'] = getgenv().Celex["Misc"]["Gun Settings"]['Double-Barrel SG']['Smoothing'],
-                                ['AIR_SMOOTHING'] = getgenv().Celex["Misc"]["Gun Settings"]['Double-Barrel SG']['Airshot Smoothing'],
-                            },    
-                            ['Shotgun'] = {
-                                ['SILENT_FOV'] = getgenv().Celex["Misc"]["Gun Settings"]['Shotgun']['Silent FOV'],
-                                ['ASSIST_FOV'] = getgenv().Celex["Misc"]["Gun Settings"]['Shotgun']['Assist FOV'],
-                                ['HIT_CHANCE'] = getgenv().Celex["Misc"]["Gun Settings"]['Shotgun']['Hit Chance'],
-                                ['PRED_X'] = getgenv().Celex["Misc"]["Gun Settings"]['Shotgun']['Prediction Horizontal'],
-                                ['PRED_Y'] = getgenv().Celex["Misc"]["Gun Settings"]['Shotgun']['Prediction Vertical'],
-                                ['SMOOTHING'] = getgenv().Celex["Misc"]["Gun Settings"]['Shotgun']['Smoothing'],
-                                ['AIR_SMOOTHING'] = getgenv().Celex["Misc"]["Gun Settings"]['Shotgun']['Airshot Smoothing'],
-                            },
-                            ['TacticalShotgun'] = {
-                                ['SILENT_FOV'] = getgenv().Celex["Misc"]["Gun Settings"]['TacticalShotgun']['Silent FOV'],
-                                ['ASSIST_FOV'] = getgenv().Celex["Misc"]["Gun Settings"]['TacticalShotgun']['Assist FOV'],
-                                ['HIT_CHANCE'] = getgenv().Celex["Misc"]["Gun Settings"]['TacticalShotgun']['Hit Chance'],
-                                ['PRED_X'] = getgenv().Celex["Misc"]["Gun Settings"]['TacticalShotgun']['Prediction Horizontal'],
-                                ['PRED_Y'] = getgenv().Celex["Misc"]["Gun Settings"]['TacticalShotgun']['Prediction Vertical'],
-                                ['SMOOTHING'] = getgenv().Celex["Misc"]["Gun Settings"]['TacticalShotgun']['Smoothing'],
-                                ['AIR_SMOOTHING'] = getgenv().Celex["Misc"]["Gun Settings"]['TacticalShotgun']['Airshot Smoothing'],
-                            },
-                            ['Revolver'] = {
-                                ['SILENT_FOV'] = getgenv().Celex["Misc"]["Gun Settings"]['Revolver']['Silent FOV'],
-                                ['ASSIST_FOV'] = getgenv().Celex["Misc"]["Gun Settings"]['Revolver']['Assist FOV'],
-                                ['HIT_CHANCE'] = getgenv().Celex["Misc"]["Gun Settings"]['Revolver']['Hit Chance'],
-                                ['PRED_X'] = getgenv().Celex["Misc"]["Gun Settings"]['Revolver']['Prediction Horizontal'],
-                                ['PRED_Y'] = getgenv().Celex["Misc"]["Gun Settings"]['Revolver']['Prediction Vertical'],
-                                ['SMOOTHING'] = getgenv().Celex["Misc"]["Gun Settings"]['Revolver']['Smoothing'],
-                                ['AIR_SMOOTHING'] = getgenv().Celex["Misc"]["Gun Settings"]['Revolver']['Airshot Smoothing'],
-                            },
-                        }
-
-                        local EquippedWeapon = Celex:GetEquippedWeaponName(Client)
-                        local WSettings = WeaponSettings[EquippedWeapon]
-                        if WSettings and getgenv().Celex["Misc"]["Gun Settings"].Enabled then
-                            if getgenv().Celex["Misc"]["Gun Settings"]["Change FOV"] then
-                                getgenv().Celex["FOV_Settings"]["Silent"].Radius = WSettings['SILENT_FOV']
-                                getgenv().Celex["FOV_Settings"]["Assist"].Radius = WSettings['ASSIST_FOV']
-                            end
-
-                            if getgenv().Celex["Misc"]["Gun Settings"]["Change Prediction"] then
-                                getgenv().Celex["Silent"]['Prediction Horizontal'] = WSettings['PRED_X']
-                                getgenv().Celex["Silent"]['Prediction Vertical'] = WSettings['PRED_Y']
-                            end
-
-                            if getgenv().Celex["Misc"]["Gun Settings"]["Change Hitchance"] then
-                                getgenv().Celex["Silent"]['Hit Chance'] = WSettings['HIT_CHANCE']
-                            end
-
-                            if getgenv().Celex["Misc"]["Gun Settings"]["Change Smoothing"] then
-                                getgenv().Celex["Assist"]['Smoothing Ammount'] = WSettings['SMOOTHING']
-                            end
-
-                            if getgenv().Celex["Misc"]["Gun Settings"]["Change Airshot Smoothing"] then
-                                getgenv().Celex["Assist"]['In Air Smoothing'] = WSettings['AIR_SMOOTHING']
-                            end
-                        end
-
-                        Celex:CreateConnectionTool(Descendant)
+            function Celex:CharacterAddedEvent(Character)
+                if Celex.CharacterToolConnection then Celex.CharacterToolConnection:Disconnect() end
+                local function equipped(tool)
+                    if tool:IsA("Tool") then
+                        Celex:ApplyGunProfile(tool.Name:match("%[(.+)%]") or tool.Name)
+                        Celex:CreateConnectionTool(tool)
                     end
-                end)
-            end       
+                end
+                Celex.CharacterToolConnection = Celex:ImportConnection(Character.ChildAdded, equipped)
+                for _, tool in ipairs(Character:GetChildren()) do if tool:IsA("Tool") then equipped(tool) end end
+            end
             --
             function Celex:MainLoop()
                 local Tick = tick()
+                local config = getgenv().Celex
+                Celex:ApplyGunProfile(Celex:GetEquippedWeaponName(Client))
+                if config.Silent.Enabled and config.Silent.Mode == "FOV" then
+                    Celex.Locals.SilentAim_Targ = Celex:GetClosestTarget(config.Silent, "Silent")
+                elseif not config.Silent.Enabled then
+                    Celex.Locals.SilentAim_Targ, Celex.Locals.SilentTarg_Pos = nil, nil
+                end
+                if not config.Assist.Enabled then Celex.Locals.AimAssist_Targ = nil end
 
                 Celex:ThreadFunction(LPH_JIT_MAX(function()
                     if getgenv().Celex['FOV_Settings']['Dynamic'].Enabled and Celex.Locals.SilentAim_Targ ~= nil then
@@ -2843,16 +2712,18 @@ do
                     end 
                 end))
 
-                Celex:ThreadFunction(LPH_JIT_MAX(function()
-                    if getgenv().Celex["Assist"].Enabled and Celex.Locals.AimAssist_Targ ~= nil then
-                        Celex:AimAssist()
-                    end
-                end))
+
 
                 Celex:ThreadFunction(LPH_NO_VIRTUALIZE(function()
-                    if getgenv().Celex["Misc"]['Auto Settings']['Auto Reload'] and Client.Character:FindFirstChildWhichIsA("Tool") and Client.Character:FindFirstChildWhichIsA("Tool"):FindFirstChild("Ammo") and Client.Character:FindFirstChildWhichIsA("Tool"):FindFirstChild("Ammo").Value <= 0 then
-                        local mainRemote = game:GetService("ReplicatedStorage"):FindFirstChild(Celex.Remote);
-                        mainRemote:FireServer("Reload", Client.Character:FindFirstChildWhichIsA("Tool"))
+                    local tool = Client.Character and Client.Character:FindFirstChildWhichIsA("Tool")
+                    local ammo = tool and tool:FindFirstChild("Ammo")
+                    if getgenv().Celex.Misc['Auto Settings']['Auto Reload'] and ammo and tonumber(ammo.Value)
+                        and tonumber(ammo.Value) <= 0 and Tick >= (Celex.Locals.NextReload or 0) then
+                        local remote = Celex.Remote and ReplicatedStorage:FindFirstChild(Celex.Remote)
+                        if remote then
+                            Celex.Locals.NextReload = Tick + 0.5
+                            remote:FireServer("Reload", tool)
+                        end
                     end
                 end))
 
@@ -2901,14 +2772,15 @@ do
                         (config.Silent.Enabled and config.Silent.Mode == "Target") or (shared and config.Assist.Enabled)
                 elseif action == "Assist" then
                     return not shared and config.Assist.Enabled, self.Locals.AimAssist_Targ ~= nil, config.Assist.Enabled
+                elseif action == "Speed" then return true, config.Speed.Enabled, true
                 elseif action == "ESP" then return true, config.ESP.Main.Enabled, true
                 elseif action == "Visuals" then return true, not self.Locals.HideVisuals, true
                 elseif action == "Macro" then
-                    return config.Macro.Enabled, self.Locals.Macro, config.Macro.Enabled and type(keypress) == "function" and type(keyrelease) == "function"
-                elseif action == "Noclip" then return config.Macro.Noclip_Macro.Enabled, self.Locals.Noclip_Macro, config.Macro.Noclip_Macro.Enabled
-                elseif action == "Sort" then return config.Sorting.Enabled, self.Locals.Sorting, config.Sorting.Enabled
-                elseif action == "Spike" then return config.FakeSpike.Enabled, self.Locals.MobileSpike or false, config.FakeSpike.Enabled
-                elseif action == "360" then return config.Misc['360 Bind'].Enabled, self.Locals.IsD360, config.Misc['360 Bind'].Enabled end
+                    return true, self.Locals.Macro, type(keypress) == "function" and type(keyrelease) == "function"
+                elseif action == "Noclip" then return true, self.Locals.Noclip_Macro, true
+                elseif action == "Sort" then return true, self.Locals.Sorting, true
+                elseif action == "Spike" then return true, self.Locals.MobileSpike or false, true
+                elseif action == "360" then return true, self.Locals.IsD360, true end
                 return false, false, false
             end
             function Celex:ActivateMobile(action)
@@ -2920,11 +2792,20 @@ do
                     self.Locals.SilentAim_Targ, self.Locals.AimAssist_Targ = nil, nil
                     return "UNLOCKED"
                 end
-                if action == "ESP" then config.ESP.Main.Enabled = not config.ESP.Main.Enabled
+                if action == "Macro" then config.Macro.Enabled = true
+                elseif action == "Noclip" then config.Macro.Noclip_Macro.Enabled = true
+                elseif action == "Sort" then config.Sorting.Enabled = true
+                elseif action == "Spike" then config.FakeSpike.Enabled = true
+                elseif action == "360" then config.Misc['360 Bind'].Enabled = true end
+                if action == "Speed" then
+                    config.Speed.Enabled = not config.Speed.Enabled
+                    self:UpdateSpeed()
+                elseif action == "ESP" then config.ESP.Main.Enabled = not config.ESP.Main.Enabled
                 elseif action == "Visuals" then self.Locals.HideVisuals = not self.Locals.HideVisuals
                 else
-                    local ok = pcall(self.InputLoop, {KeyCode = Enum.KeyCode.Unknown}, false, action)
+                    local ok, err = pcall(self.InputLoop, {KeyCode = Enum.KeyCode.Unknown}, false, action)
                     if not ok then
+                        self.Locals.LastActionError = {action=action, message=tostring(err)}
                         if action == "Macro" then self.Locals.Macro = false
                         elseif action == "Noclip" then self.Locals.Noclip_Macro = false
                         elseif action == "Spike" then
@@ -3039,40 +2920,7 @@ do
                         end
 
                     elseif getgenv().Celex["Misc"]["360 Bind"].Enabled and requested("360", Enum.KeyCode[getgenv().Celex["Misc"]["360 Bind"].Keybind:upper()]) then
-                        if Celex.Locals.IsD360 then
-                            return
-                        end
-
-                        local oldSmoothing = getgenv().Celex["Assist"]['Smoothing Ammount']
-                        local oldInAirSmoothing = getgenv().Celex["Assist"]['In Air Smoothing']
-                        local oldPos = Workspace.CurrentCamera.CFrame
-
-                        getgenv().Celex["Assist"]['Smoothing Ammount'] = 0.00001
-                        getgenv().Celex["Assist"]['In Air Smoothing'] = 0.00001
-
-                        Celex:ThreadFunction(function()
-                            Celex.Locals.IsD360 = true
-                            wait(0.3)
-                            getgenv().Celex["Assist"]['Smoothing Ammount'] = oldSmoothing
-                            getgenv().Celex["Assist"]['In Air Smoothing'] = oldInAirSmoothing
-                            Celex.Locals.IsD360 = false
-                            Workspace.CurrentCamera.CFrame = oldPos
-                        end)
-                        
-                        Celex:ImportConnection(RunService.Heartbeat, LPH_NO_VIRTUALIZE(function() -- // Main Loops
-                            if Celex.Locals.IsD360 then
-                                -- // YO BIG DAW WHAT U LOOKIN AT?? 
-                                local CurrentTime = tick()
-                                local TimeDelta = Min(CurrentTime - Celex.Locals.LastRenderTime, 0.01)
-                                Celex.Locals.LastRenderTime = CurrentTime
-                                local Rotation = CFrame.fromAxisAngle(Vector3.new(0, 1, 0), Rad(2500 * TimeDelta))
-                                Workspace.CurrentCamera.CFrame =  Workspace.CurrentCamera.CFrame * Rotation
-                                Celex.Locals.TotalRotation = Celex.Locals.TotalRotation + Rad(2500 * TimeDelta)
-                                if Celex.Locals.TotalRotation >= Celex.Locals.FullCircleRotation then
-                                    Celex.Locals.TotalRotation = 0
-                                end
-                            end
-                        end))
+                        Celex:StartSpin()
                     end
                 end
             end
@@ -3132,15 +2980,251 @@ do
     end
 end
 
+-- CELEX RUNTIME BEGIN
+function Celex:ApplyGunProfile(name)
+    local config = getgenv().Celex
+    local profiles = config and config.Misc['Gun Settings']
+    local profile = name and profiles and profiles[name]
+    if not profiles or not profiles.Enabled or not profile then return end
+    if profiles['Change FOV'] then
+        config.FOV_Settings.Silent.Radius, config.FOV_Settings.Assist.Radius = profile['Silent FOV'], profile['Assist FOV']
+    end
+    if profiles['Change Prediction'] then
+        config.Silent['Prediction Horizontal'], config.Silent['Prediction Vertical'] = profile['Prediction Horizontal'], profile['Prediction Vertical']
+    end
+    if profiles['Change Hitchance'] then config.Silent['Hit Chance'] = profile['Hit Chance'] end
+    if profiles['Change Smoothing'] then config.Assist['Smoothing Ammount'] = profile.Smoothing end
+    if profiles['Change Airshot Smoothing'] then config.Assist['In Air Smoothing'] = profile['Airshot Smoothing'] end
+end
+
+function Celex:RunChecked(feature, callback)
+    local ok, err = pcall(callback)
+    if not ok then
+        local old = self.Locals.LastFeatureError
+        self.Locals.LastFeatureError = {feature=feature, message=tostring(err)}
+        if not old or old.feature ~= feature or old.message ~= tostring(err) then
+            warn("Celex [" .. feature .. "]: " .. tostring(err))
+        end
+    end
+    return ok
+end
+
+function Celex:RestoreFPSBoost()
+    local state = self.Locals.FPSState
+    if state and type(setfpscap) == "function" then pcall(setfpscap, state.original) end
+    self.Locals.FPSState = nil
+end
+
+function Celex:UpdateFPSBoost()
+    local config = getgenv().Celex
+    if not config or not config.Misc['FPS Boost'] or self.Locals.Unloaded then
+        self:RestoreFPSBoost(); return
+    end
+    if self.Locals.FPSState or type(setfpscap) ~= "function" then return end
+    local original = 60
+    if type(getfpscap) == "function" then
+        local ok, value = pcall(getfpscap)
+        if ok and type(value) == "number" then original = value end
+    end
+    local ok = pcall(setfpscap, 144)
+    if ok then self.Locals.FPSState = {original=original} end
+end
+
+function Celex:StartSpin()
+    if self.Locals.IsD360 then return end
+    local camera = Workspace.CurrentCamera
+    if not camera then return end
+    local original = camera.CFrame
+    self.Locals.IsD360, self.Locals.SpinElapsed = true, 0
+    self.Locals.SpinStop = function()
+        if Workspace.CurrentCamera == camera then camera.CFrame = original end
+        self.Locals.IsD360, self.Locals.SpinStop = false, nil
+    end
+end
+
+function Celex:UpdateSpin(deltaTime)
+    if not self.Locals.IsD360 then return end
+    local step = math.min(math.max(deltaTime, 0), 0.05)
+    self.Locals.SpinElapsed = self.Locals.SpinElapsed + step
+    local camera = Workspace.CurrentCamera
+    if camera then camera.CFrame = camera.CFrame * CFrame.Angles(0, math.rad(1200)*step, 0) end
+    if self.Locals.SpinElapsed >= 0.3 and self.Locals.SpinStop then self.Locals.SpinStop() end
+end
+
+function Celex:RestoreSpeed()
+    local state = self.Locals.SpeedState
+    if not state then return end
+    if state.humanoid.Parent and state.humanoid.WalkSpeed == state.applied then
+        state.humanoid.WalkSpeed = state.original
+    end
+    self.Locals.SpeedState = nil
+end
+
+function Celex:UpdateSpeed()
+    local config = getgenv().Celex
+    local character = Client.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    local state = self.Locals.SpeedState
+    if not config or not config.Speed.Enabled or self.Locals.Unloaded
+        or not humanoid or humanoid.Health <= 0 or humanoid.SeatPart then
+        self:RestoreSpeed()
+        return
+    end
+    if state and state.humanoid ~= humanoid then self:RestoreSpeed(); state = nil end
+    local value = tonumber(config.Speed.Value) or 32
+    if value ~= value or math.abs(value) == math.huge then value = 32 end
+    value = math.clamp(value, 1, 200)
+    if not state then
+        state = {humanoid = humanoid, original = humanoid.WalkSpeed}
+        self.Locals.SpeedState = state
+    end
+    if humanoid.WalkSpeed ~= value then humanoid.WalkSpeed = value end
+    state.applied = value
+end
+
+-- Project actual R6/R15 body corners, excluding accessories and Tool handles.
+function Celex:GetScreenBounds(parts)
+    local camera = Workspace.CurrentCamera
+    if not camera then return end
+    local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
+    local count = 0
+    for _, part in pairs(parts) do
+        if part:IsA("BasePart") and part.Parent then
+            local half = part.Size / 2
+            for x = -1, 1, 2 do
+                for y = -1, 1, 2 do
+                    for z = -1, 1, 2 do
+                        local point = part.CFrame:PointToWorldSpace(Vector3.new(half.X*x, half.Y*y, half.Z*z))
+                        local screen = camera:WorldToViewportPoint(point)
+                        if screen.Z <= 0.05 then return end
+                        minX, minY = math.min(minX, screen.X), math.min(minY, screen.Y)
+                        maxX, maxY = math.max(maxX, screen.X), math.max(maxY, screen.Y)
+                        count = count + 1
+                    end
+                end
+            end
+        end
+    end
+    if count == 0 then return end
+    local viewport = camera.ViewportSize
+    if maxX < 0 or maxY < 0 or minX > viewport.X or minY > viewport.Y then return end
+    return Vector2.new(math.floor(minX), math.floor(minY)),
+        Vector2.new(math.max(1, math.ceil(maxX)-math.floor(minX)), math.max(1, math.ceil(maxY)-math.floor(minY)))
+end
+
+-- A viewport-sized native GUI avoids executor-dependent Drawing offsets on phones.
+function Visuals:NewESPVisual(kind)
+    local gui = self.ESPGui
+    if not gui then
+        local playerGui = Client:WaitForChild("PlayerGui")
+        local old = playerGui:FindFirstChild("CelexESP")
+        if old then old:Destroy() end
+        gui = Instance.new("ScreenGui")
+        gui.Name, gui.IgnoreGuiInset, gui.ResetOnSpawn = "CelexESP", true, false
+        gui.DisplayOrder, gui.ZIndexBehavior = 40, Enum.ZIndexBehavior.Sibling
+        pcall(function() gui.ScreenInsets = Enum.ScreenInsets.None end)
+        gui.Parent = playerGui
+        self.ESPGui = gui
+    end
+    local isText = kind == "Text"
+    local object = Instance.new(isText and "TextLabel" or "Frame")
+    object.Name, object.BorderSizePixel, object.Visible = "ESP" .. kind, 0, false
+    object.BackgroundTransparency = 1
+    object.Size = UDim2.fromOffset(0, 0)
+    object.ZIndex = isText and 3 or 1
+    if isText then
+        object.Text, object.Font, object.TextSize = "", Enum.Font.Code, 13
+        object.AutomaticSize = Enum.AutomaticSize.XY
+        object.TextXAlignment, object.TextYAlignment = Enum.TextXAlignment.Left, Enum.TextYAlignment.Top
+        object.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+    end
+    local stroke
+    if not isText then
+        stroke = Instance.new("UIStroke")
+        stroke.ApplyStrokeMode, stroke.Color, stroke.Thickness = Enum.ApplyStrokeMode.Border, Color3.fromRGB(0,0,0), 1
+        stroke.Parent = object
+    end
+    object.Parent = gui
+    local values = {Color=Color3.fromRGB(0,0,0), Transparency=1, Filled=false, Outline=false}
+    local removed = false
+    local function opacity()
+        local transparency = 1 - math.clamp(values.Transparency, 0, 1)
+        if isText then
+            object.TextTransparency = transparency
+            object.TextStrokeTransparency = values.Outline and transparency or 1
+        else
+            object.BackgroundTransparency = values.Filled and transparency or 1
+            stroke.Transparency, stroke.Enabled = transparency, not values.Filled
+            object.ZIndex = values.Filled and 1 or 2
+        end
+    end
+    return setmetatable({Object=object, Remove=function()
+        if not removed then removed=true; object:Destroy() end
+    end}, {
+        __index=function(_, key) return values[key] end,
+        __newindex=function(_, key, value)
+            if removed then return end
+            values[key] = value
+            if key == "Position" then object.Position = UDim2.fromOffset(value.X, value.Y)
+            elseif key == "Size" then
+                if isText then object.TextSize = value else object.Size = UDim2.fromOffset(value.X, value.Y) end
+            elseif key == "Visible" then object.Visible = value
+            elseif key == "Text" and isText then object.Text = tostring(value or "")
+            elseif key == "Color" then
+                if isText then object.TextColor3 = value else object.BackgroundColor3, stroke.Color = value, value end
+            elseif key == "Center" and isText then object.AnchorPoint = Vector2.new(value and 0.5 or 0, 0)
+            elseif key == "Thickness" and stroke then stroke.Thickness = value
+            elseif key == "Transparency" or key == "Filled" or key == "Outline" then opacity() end
+        end,
+    })
+end
+
+function Celex:SortInventory()
+    if self.Locals.Sorting then return end
+    local backpack = Client:FindFirstChildOfClass("Backpack")
+    if not backpack then return end
+    self.Locals.Sorting = true
+    local humanoid = Client.Character and Client.Character:FindFirstChildOfClass("Humanoid")
+    if humanoid then humanoid:UnequipTools() end
+    local holding = Instance.new("Folder")
+    holding.Name, holding.Parent = "CelexInventorySort", Client
+    local items, used, ordered = {}, {}, {}
+    for _, item in ipairs(backpack:GetChildren()) do
+        if item:IsA("Tool") then table.insert(items, item) end
+    end
+    local ok, err = pcall(function()
+        local config = getgenv().Celex.Sorting
+        for _, slot in ipairs({1,2,3,4,5,6,7,8,9,0}) do
+            local name = config["Slot " .. slot]
+            if name and name ~= "" then
+                for _, item in ipairs(items) do
+                    if not used[item] and item.Name == name then
+                        used[item] = true; table.insert(ordered, item); break
+                    end
+                end
+            end
+        end
+        for _, item in ipairs(items) do if not used[item] then table.insert(ordered, item) end end
+        for _, item in ipairs(items) do item.Parent = holding end
+        for _, item in ipairs(ordered) do item.Parent = backpack end
+    end)
+    -- Return every real Tool even if sorting was interrupted; never create dummy Tools.
+    for _, item in ipairs(items) do if item.Parent == holding then item.Parent = backpack end end
+    holding:Destroy()
+    self.Locals.Sorting = false
+    if not ok then error(err) end
+end
+-- CELEX RUNTIME END
+
 -- // Main
 local NameCall
 
-if Celex.Arguement or Celex.Remote then
+if (Celex.Arguement or Celex.Remote) and type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
     NameCall = hookmetamethod(game, "__namecall", LPH_NO_VIRTUALIZE(function(Self, ...)
         local Arguements = {...}
         local Method = getnamecallmethod()
         
-        if Method == "FireServer" and Celex.Locals.SilentAim_Targ then
+        if not Celex.Locals.Unloaded and getgenv().Celex and getgenv().Celex.Silent.Enabled and Method == "FireServer" and Celex.Locals.SilentAim_Targ and Celex.Locals.SilentTarg_Pos then
             if getgenv().Celex['Silent'].Type ~= 'Safe' and not (Celex.Arguement and not (Arguements[1] == Celex.Arguement)) and not (Celex.Remote and not (tostring(Self) == Celex.Remote)) then
                 if Celex.Func then
                     Celex.Func(Arguements, Celex.Locals.SilentTarg_Pos)
@@ -3157,7 +3241,7 @@ if Celex.Arguement or Celex.Remote then
 end
 
 -- // Main
-Celex:ThreadFunction(function() -- // Memory Spoofer
+task.spawn(function() -- // Memory Spoofer
     local Memory = {
         Current = tonumber(math.random(getgenv().Celex["Universal"]["Memory Spoofer"].MinimumRange, getgenv().Celex["Universal"]["Memory Spoofer"].MaxRange) .. "." .. tostring(math.random(10, 99))),
         Base = math.random(getgenv().Celex["Universal"]["Memory Spoofer"].MinimumRange, getgenv().Celex["Universal"]["Memory Spoofer"].MaxRange),
@@ -3247,23 +3331,25 @@ Celex:ThreadFunction(function() -- // Memory Spoofer
     end))
 end)
 
+
+
 -- // Main Loop
 Celex:ImportConnection(RunService.Heartbeat, LPH_NO_VIRTUALIZE(function(deltaTime)
-    Celex:ThreadFunction(function()
-        for Index, Value in pairs(Visuals.Bases) do
-            Value:Update()
-        end
-    end);
-    
-    Celex:ThreadFunction(function()
-        Visuals:UpdateFieldOfView()
-        Visuals:Update()
-    end);
-
-    Celex:ThreadFunction(function()
-        Celex:MainLoop()
-    end)
+    if Celex.Locals.Unloaded then return end
+    Celex:UpdateSpeed()
+    Celex:UpdateFPSBoost()
+    Celex:RunChecked("Runtime", function() Celex:MainLoop() end)
 end))
+RunService:BindToRenderStep("CelexRender", Enum.RenderPriority.Camera.Value + 1, function(deltaTime)
+    if Celex.Locals.Unloaded or not getgenv().Celex then return end
+    if getgenv().Celex.Assist.Enabled and Celex.Locals.AimAssist_Targ and not Celex.Locals.IsD360 then
+        Celex:RunChecked("Assist", function() Celex:AimAssist() end)
+    end
+    Celex:UpdateSpin(deltaTime)
+    for _, value in pairs(Visuals.Bases) do Celex:RunChecked("ESP", function() value:Update() end) end
+    Visuals:UpdateFieldOfView()
+    Visuals:Update()
+end)
 
 Celex:ImportConnection(Client.CharacterAdded, LPH_NO_VIRTUALIZE(function(Character) -- // Silent Aim Connection
     Celex:CharacterAddedEvent(Character) 
@@ -3273,6 +3359,10 @@ if Client.Character then -- Setup Silent Aim Connection
     Celex:CharacterAddedEvent(Client.Character); 
 end
 
+if type(hookmetamethod) ~= "function" or type(getnamecallmethod) ~= "function" then
+    getgenv().Celex.Silent.Type = "Safe"
+end
+getgenv().CelexRuntime = Celex
 CelexUI:BindActions(Celex)
 Celex:ImportConnection(UserInputService.InputBegan, Celex.InputLoop); -- // Main Input Handler
 
@@ -3286,7 +3376,7 @@ Celex:ImportConnection(Players.ChildAdded, LPH_NO_VIRTUALIZE(function(Child) -- 
     end)
 end))
 
-Celex:ThreadFunction(function() -- // Intro
+task.spawn(function() -- // Intro
     if getgenv().Celex["Preload"]["Intro"] then
         Celex:Intro()
     end
@@ -3316,31 +3406,4 @@ if getgenv().Celex["Safety"]["Leave On Staff Join"] then
     end))
 end
 
--- // FPS Booster
-if getgenv().Celex["Misc"]["FPS Boost"] then
-    setfpscap(5000)
-
-    game.DescendantAdded:Connect(function(Descendant)
-      if Descendant.Name == "MainView" and Descendant.Parent.Name == "DevConsoleUI" then
-          task.wait()
-          Descendant.Parent.Parent.Parent.Enabled = false;
-      end
-    end);
-
-    VirtualInputManager:SendKeyEvent(true, "F9", 0, game)    
-    wait()
-    VirtualInputManager:SendKeyEvent(false, "F9", 0, game)  
-
-    local counter = 0
-    RunService.RenderStepped:Connect(function()
-        warn('')
-        print('')
-        counter = counter + 1
-        
-        if not game:GetService("CoreGui"):FindFirstChild("DevConsoleUI", true):FindFirstChild("MainView") then
-            VirtualInputManager:SendKeyEvent(true, "F9", 0, game)    
-            wait()
-            VirtualInputManager:SendKeyEvent(false, "F9", 0, game)  
-        end
-    end)
-end
+-- FPS cap is updated on Heartbeat; no console injection or print loops.

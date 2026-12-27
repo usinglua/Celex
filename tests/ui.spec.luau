@@ -55,6 +55,11 @@ function Instance.new(class)
     function object:IsA(name) return self.ClassName==name end
     function object:IsFocused() return self.focused or false end
     function object:WaitForChild(name) return assert(self:FindFirstChild(name), name) end
+    function object:GetChildren()
+        local result={}
+        for _,child in ipairs(self.children) do if not child.destroyed then table.insert(result,child) end end
+        return result
+    end
     function object:FindFirstChild(name)
         for _, child in ipairs(self.children) do if child.Name==name and not child.destroyed then return child end end
     end
@@ -115,6 +120,7 @@ local pressed, released = {}, {}
 local function keypress(key) table.insert(pressed,key) end
 local function keyrelease(key) table.insert(released,key) end
 local Network = {IncomingReplicationLag=0}
+local Client = {Character=nil}
 
 -- INSERT IMPLEMENTATION HERE
 
@@ -130,7 +136,7 @@ check(not window.Visible, "close button")
 UserInputService.InputBegan:Fire({KeyCode=Enum.KeyCode.RightShift}, false)
 check(window.Visible, "desktop shortcut")
 
-local groups = {Aimbot={"Silent","Assist","Universal","Checks"},Visuals={"ESP","FOV_Settings"},Misc={"Mobile","Misc","Macro","Sorting","FakeSpike","Safety","Preload"}}
+local groups = {Aimbot={"Silent","Assist","Universal","Checks"},Visuals={"ESP","FOV_Settings"},Misc={"Speed","Mobile","Misc","Macro","Sorting","FakeSpike","Safety","Preload"}}
 local covered = {}
 local function cover(source, path)
     for key, value in pairs(source) do
@@ -270,10 +276,15 @@ check(quickLock.Size.X.Offset==60 and quickLock.Size.Y.Offset==60,"square mobile
 check(quickLock:FindFirstChild("UICorner")~=nil,"rounded button corners")
 check(quickLock:FindFirstChild("Caption").Text=="CELEX" and quickLock:FindFirstChild("Logo").Text=="C","aim button branding")
 check(quickLock:FindFirstChild("UIGradient")~=nil,"button shading")
-for _,name in ipairs({"Lock","Assist","ESP","Visuals","Macro","Noclip","Sort","Spike","360"}) do
+for _,name in ipairs({"Lock","Speed","Assist","ESP","Visuals","Macro","Noclip","Sort","Spike","360"}) do
     local button=safe:FindFirstChild("Action_"..name)
     check(button~=nil and button.Parent==safe and button.Visible,"separate on-screen button: "..name)
 end
+local quickSpeed=safe:FindFirstChild("Action_Speed")
+quickSpeed.Activated:Fire()
+check(Settings.Speed.Enabled,"Speed touch enables module")
+quickSpeed.Activated:Fire()
+check(not Settings.Speed.Enabled,"Speed touch disables module")
 quickLock.Activated:Fire()
 check(Celex.Locals.SilentAim_Targ==target,"Lock touch invokes actual action")
 check(quickLock:FindFirstChild("UIStroke").Thickness==1.5,"lock highlight follows action")
